@@ -12,6 +12,7 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Separator } from '@/components/ui/separator';
 import { Circle, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { produce } from 'immer';
 
 type PortfolioConfigProps = {
   portfolio: Portfolio;
@@ -30,8 +31,9 @@ export function PortfolioConfig({ portfolio }: PortfolioConfigProps) {
     key2: K2,
     value: Portfolio['settings'][K1][K2]
   ) => {
-    const newPortfolio = { ...portfolio };
-    newPortfolio.settings[key1][key2] = value;
+    const newPortfolio = produce(portfolio, draft => {
+      draft.settings[key1][key2] = value;
+    });
     updatePortfolio(newPortfolio);
   };
   
