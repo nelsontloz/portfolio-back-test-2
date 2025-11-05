@@ -1,6 +1,6 @@
 
 'use client';
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { usePortfolioStore, usePortfolioActions } from '@/context/portfolio-context';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -22,7 +22,7 @@ import { PortfolioConfig } from './backtester/portfolio-config';
 
 export default function OptimizerTab() {
     const { assets, portfolios, globalSettings } = usePortfolioStore(s => s);
-    const { addPortfolio, setGlobalStartDate } = usePortfolioActions();
+    const { addPortfolio, setGlobalStartDate, updatePortfolio } = usePortfolioActions();
     const { toast } = useToast();
     
     const [params, setParams] = useState<OptimizationParameters>({
@@ -42,11 +42,18 @@ export default function OptimizerTab() {
     const baselinePortfolio = useMemo(() => {
         return portfolios.find(p => p.id === params.baselinePortfolioId);
     }, [portfolios, params.baselinePortfolioId]);
+    
+    useEffect(() => {
+        if (portfolios.length > 0 && !portfolios.some(p => p.id === params.baselinePortfolioId)) {
+            setParams(p => ({ ...p, baselinePortfolioId: portfolios[0].id }));
+        }
+    }, [portfolios, params.baselinePortfolioId]);
 
     const combinationCount = useMemo(() => {
-        if (!isBaselineEnabled || !baselinePortfolio) return 0;
+        if (assets.length === 0 || !isBaselineEnabled || !baselinePortfolio) return 0;
         
-        const numAssets = baselinePortfolio.allocations.length;
+        const numAssets = baselinePortfolio.allocations.filter(a => assets.some(asset => asset.id === a.assetId)).length;
+
         if(numAssets === 0) return 0;
 
         const allocationCombinations = Array.from(generateAllocations(numAssets, params.allocationStep));
@@ -60,7 +67,7 @@ export default function OptimizerTab() {
 
         return allocationCombinations.length * leverageSteps;
 
-    }, [params, baselinePortfolio, isBaselineEnabled, isLeverageEnabled]);
+    }, [params, baselinePortfolio, isBaselineEnabled, isLeverageEnabled, assets]);
     
     const handleStartOptimization = () => {
         if (isBaselineEnabled && !params.baselinePortfolioId) {
@@ -83,7 +90,12 @@ export default function OptimizerTab() {
                     effectiveParams.leverage = { min: 1, max: 1, step: 1 };
                 }
 
-                const optimizedResults = runOptimizer({ assets, portfolios, globalSettings }, effectiveParams, (p) => setProgress(p * 100));
+                const optimizerArgs = { assets, portfolios, globalSettings };
+                
+                const optimizedResults = runOptimizer(optimizerArgs, effectiveParams, (p) => {
+                    // Using requestAnimationFrame to prevent blocking UI updates
+                    requestAnimationFrame(() => setProgress(p * 100));
+                });
                 
                 if (baselinePortfolio) {
                     const [baselineSim] = runSimulation({ assets, portfolios: [baselinePortfolio], globalSettings });
@@ -117,7 +129,6 @@ export default function OptimizerTab() {
             if (!isNaN(maxDrawdown) && r.metrics.maxDrawdown > maxDrawdown) pass = false;
             return pass;
         }).sort((a, b) => {
-            if (!sortConfig) return 0;
             if (a.isBaseline) return -1;
             if (b.isBaseline) return 1;
             const aValue = a.metrics[sortConfig.key];
@@ -130,21 +141,19 @@ export default function OptimizerTab() {
     }, [results, filters, sortConfig]);
 
     const handleSort = (key: keyof OptimizedPortfolioResult['metrics']) => {
-        let direction: 'asc' | 'desc' = 'desc';
-        if (sortConfig && sortConfig.key === key && sortConfig.direction === 'desc') {
-            direction = 'asc';
-        }
-        setSortConfig({ key, direction });
+        setSortConfig(current => ({
+            key,
+            direction: current.key === key && current.direction === 'desc' ? 'asc' : 'desc'
+        }));
     };
 
     const renderSortArrow = (key: keyof OptimizedPortfolioResult['metrics']) => {
         if (sortConfig.key !== key) {
-            return <ArrowUpDown className="inline h-4 w-4" />;
+            return <ArrowUpDown className="inline-block h-4 w-4 ml-1 text-muted-foreground/50" />;
         }
-        if (sortConfig.direction === 'desc') {
-            return <ArrowDown className="inline h-4 w-4 text-foreground" />;
-        }
-        return <ArrowUp className="inline h-4 w-4 text-foreground" />;
+        return sortConfig.direction === 'desc' 
+            ? <ArrowDown className="inline-block h-4 w-4 ml-1 text-foreground" /> 
+            : <ArrowUp className="inline-block h-4 w-4 ml-1 text-foreground" />;
     };
 
     const handleAddOptimizedPortfolio = (result: OptimizedPortfolioResult) => {
@@ -189,13 +198,14 @@ export default function OptimizerTab() {
                 <CardContent className="space-y-4">
                      <div className="grid md:grid-cols-2 gap-6 items-start">
                         <div className='space-y-6'>
-                            <fieldset className="grid gap-4">
+                            <fieldset className="grid gap-4 p-4 border rounded-lg">
+                               <legend className="text-sm font-medium px-1 -ml-1">Parameters</legend>
                                <div className="space-y-2">
                                     <div className="flex items-center space-x-2">
                                       <Switch id="baseline-enabled" checked={isBaselineEnabled} onCheckedChange={setIsBaselineEnabled}/>
-                                      <Label htmlFor="baseline-enabled">Baseline Portfolio</Label>
+                                      <Label htmlFor="baseline-enabled">Use a Baseline Portfolio</Label>
                                     </div>
-                                    <Select value={params.baselinePortfolioId} onValueChange={val => setParams(p => ({ ...p, baselinePortfolioId: val }))} disabled={!isBaselineEnabled}>
+                                    <Select value={params.baselinePortfolioId} onValueChange={val => setParams(p => ({ ...p, baselinePortfolioId: val }))} disabled={!isBaselineEnabled || portfolios.length === 0}>
                                         <SelectTrigger><SelectValue placeholder="Select a portfolio" /></SelectTrigger>
                                         <SelectContent>
                                             {portfolios.map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
@@ -204,12 +214,12 @@ export default function OptimizerTab() {
                                 </div>
                                 <div className="space-y-2">
                                     <Label>Allocation Step (%)</Label>
-                                    <Input type="number" value={params.allocationStep} onChange={e => setParams(p => ({ ...p, allocationStep: parseFloat(e.target.value) || 10 }))} min="1" max="50" />
+                                    <Input type="number" value={params.allocationStep} onChange={e => setParams(p => ({ ...p, allocationStep: parseFloat(e.target.value) || 10 }))} min="1" max="50" disabled={!isBaselineEnabled}/>
                                 </div>
                                 <div className="space-y-2">
                                     <div className="flex items-center space-x-2">
                                         <Switch id="leverage-enabled" checked={isLeverageEnabled} onCheckedChange={setIsLeverageEnabled} />
-                                        <Label htmlFor="leverage-enabled">Leverage Range</Label>
+                                        <Label htmlFor="leverage-enabled">Vary Leverage</Label>
                                     </div>
                                     <div className="grid grid-cols-3 gap-2">
                                         <div>
@@ -227,7 +237,8 @@ export default function OptimizerTab() {
                                     </div>
                                 </div>
                             </fieldset>
-                             <fieldset className="grid gap-4">
+                             <fieldset className="grid gap-4 p-4 border rounded-lg">
+                                <legend className="text-sm font-medium px-1 -ml-1">Date Range</legend>
                                 <DateSelector
                                     label="Optimization Start Date"
                                     description="This date range will be used for calculating optimizer metrics."
@@ -244,12 +255,12 @@ export default function OptimizerTab() {
                             </div>
                         )}
                     </div>
-                    <div className="flex items-center gap-4">
-                        <Button onClick={handleStartOptimization} disabled={isOptimizing}>
+                    <div className="flex items-center gap-4 pt-4">
+                        <Button onClick={handleStartOptimization} disabled={isOptimizing || (isBaselineEnabled && !baselinePortfolio)}>
                             <SlidersHorizontal /> {isOptimizing ? 'Optimizing...' : 'Start Optimization'}
                         </Button>
                         <p className="text-sm text-muted-foreground">
-                            {combinationCount > 0 && `${combinationCount.toLocaleString()} combinations will be tested.`}
+                            {combinationCount > 0 && `~${combinationCount.toLocaleString()} combinations will be tested.`}
                         </p>
                     </div>
                 </CardContent>
@@ -288,16 +299,16 @@ export default function OptimizerTab() {
                                     <TableRow>
                                         <TableHead>Allocations</TableHead>
                                         <TableHead>Leverage</TableHead>
-                                        <TableHead onClick={() => handleSort('cagr')} className="cursor-pointer hover:text-foreground">CAGR {renderSortArrow('cagr')}</TableHead>
-                                        <TableHead onClick={() => handleSort('maxDrawdown')} className="cursor-pointer hover:text-foreground">Max Drawdown {renderSortArrow('maxDrawdown')}</TableHead>
-                                        <TableHead onClick={() => handleSort('sharpeRatio')} className="cursor-pointer hover:text-foreground">Sharpe {renderSortArrow('sharpeRatio')}</TableHead>
-                                        <TableHead onClick={() => handleSort('sortinoRatio')} className="cursor-pointer hover:text-foreground">Sortino {renderSortArrow('sortinoRatio')}</TableHead>
+                                        <TableHead onClick={() => handleSort('cagr')} className="cursor-pointer hover:bg-muted/50 rounded-md p-2">CAGR {renderSortArrow('cagr')}</TableHead>
+                                        <TableHead onClick={() => handleSort('maxDrawdown')} className="cursor-pointer hover:bg-muted/50 rounded-md p-2">Max Drawdown {renderSortArrow('maxDrawdown')}</TableHead>
+                                        <TableHead onClick={() => handleSort('sharpeRatio')} className="cursor-pointer hover:bg-muted/50 rounded-md p-2">Sharpe {renderSortArrow('sharpeRatio')}</TableHead>
+                                        <TableHead onClick={() => handleSort('sortinoRatio')} className="cursor-pointer hover:bg-muted/50 rounded-md p-2">Sortino {renderSortArrow('sortinoRatio')}</TableHead>
                                         <TableHead></TableHead>
                                     </TableRow>
                                 </TableHeader>
                                 <TableBody>
                                     {filteredAndSortedResults.slice(0, 100).map((r, i) => (
-                                        <TableRow key={i} className={r.isBaseline ? 'bg-accent/50' : ''}>
+                                        <TableRow key={i} className={cn(r.isBaseline && 'bg-primary/10 hover:bg-primary/20')}>
                                             <TableCell className="text-xs max-w-xs truncate">
                                                 {r.isBaseline && <strong className="text-primary pr-2">[BASELINE]</strong>}
                                                 {r.allocations.map(a => `${assets.find(as => as.id === a.assetId)?.name}: ${a.percentage.toFixed(0)}%`).join(' / ')}
@@ -327,5 +338,3 @@ export default function OptimizerTab() {
         </div>
     );
 }
-
-    

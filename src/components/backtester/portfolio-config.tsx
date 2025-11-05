@@ -32,23 +32,29 @@ export function PortfolioConfig({ portfolio }: PortfolioConfigProps) {
     value: Portfolio['settings'][K1][K2]
   ) => {
     const newPortfolio = produce(portfolio, draft => {
-      draft.settings[key1][key2] = value;
+      (draft.settings[key1] as any)[key2] = value;
     });
     updatePortfolio(newPortfolio);
   };
   
   const handleAllocationChange = (assetId: string, percentage: number) => {
-    const newAllocations = [...portfolio.allocations];
-    const existingAlloc = newAllocations.find(a => a.assetId === assetId);
-    if (existingAlloc) {
-      existingAlloc.percentage = percentage;
-    } else {
-      newAllocations.push({ assetId, percentage });
-    }
-    handleUpdate('allocations', newAllocations.filter(a => a.percentage > 0));
+    const newPortfolio = produce(portfolio, draft => {
+        let alloc = draft.allocations.find(a => a.assetId === assetId);
+        if (alloc) {
+            if (percentage > 0) {
+                alloc.percentage = percentage;
+            } else {
+                draft.allocations = draft.allocations.filter(a => a.assetId !== assetId);
+            }
+        } else if (percentage > 0) {
+            draft.allocations.push({ assetId, percentage });
+        }
+    });
+    updatePortfolio(newPortfolio);
   };
 
   const distributeEqually = () => {
+    if (assets.length === 0) return;
     const newAllocations = assets.map(asset => ({ assetId: asset.id, percentage: 100 / assets.length }));
     handleUpdate('allocations', newAllocations);
   };
@@ -61,9 +67,18 @@ export function PortfolioConfig({ portfolio }: PortfolioConfigProps) {
   };
   
   const totalAllocation = portfolio.allocations.reduce((sum, alloc) => sum + alloc.percentage, 0);
+  
+  const portfolioAssets = assets.filter(asset => 
+      portfolio.allocations.some(alloc => alloc.assetId === asset.id)
+  );
+
+  const unallocatedAssets = assets.filter(asset => 
+      !portfolio.allocations.some(alloc => alloc.assetId === asset.id)
+  );
+
 
   return (
-    <Card className="w-[350px] shrink-0">
+    <Card className="w-full max-w-[380px] shrink-0">
       <CardHeader>
         <div className="flex items-start justify-between gap-4">
             <Input 
@@ -99,7 +114,7 @@ export function PortfolioConfig({ portfolio }: PortfolioConfigProps) {
           </TabsList>
           <TabsContent value="allocation" className="mt-4 space-y-4">
             <div className="space-y-2">
-                {assets.map(asset => (
+                {portfolioAssets.map(asset => (
                     <div key={asset.id} className="grid grid-cols-3 items-center gap-2">
                         <Label htmlFor={`${portfolio.id}-${asset.id}`} className="truncate col-span-1">{asset.name}</Label>
                         <Input
@@ -114,13 +129,25 @@ export function PortfolioConfig({ portfolio }: PortfolioConfigProps) {
                         />
                     </div>
                 ))}
+                {unallocatedAssets.length > 0 && (
+                     <Select onValueChange={(assetId) => handleAllocationChange(assetId, 0)}>
+                        <SelectTrigger className='w-full'>
+                            <SelectValue placeholder="Add an asset..." />
+                        </SelectTrigger>
+                        <SelectContent>
+                            {unallocatedAssets.map(asset => (
+                                <SelectItem key={asset.id} value={asset.id}>{asset.name}</SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
+                )}
             </div>
             <Separator />
             <div className="flex justify-between items-center font-medium">
                 <span>Total:</span>
                 <span className={cn(
                     'font-semibold',
-                    totalAllocation.toFixed(2) === '100.00' ? 'text-green-600' : totalAllocation > 100 ? 'text-destructive' : 'text-amber-600'
+                    Math.abs(totalAllocation - 100) < 0.01 ? 'text-green-600' : totalAllocation > 100 ? 'text-destructive' : 'text-amber-600'
                 )}>
                     {totalAllocation.toFixed(2)}%
                 </span>
