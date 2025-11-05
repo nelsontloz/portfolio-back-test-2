@@ -35,7 +35,11 @@ export function parseCSV(content: string): HistoricalDataPoint[] {
   
   const header = lines[0].split(',').map(h => h.trim().toLowerCase());
   const dateIndex = header.findIndex(h => h.includes('date') || h.includes('time'));
-  const priceIndex = header.findIndex(h => h === 'close' || h === 'price');
+  let priceIndex = header.findIndex(h => h === 'close');
+  if (priceIndex === -1) {
+    priceIndex = header.findIndex(h => h === 'price');
+  }
+
 
   if (dateIndex === -1 || priceIndex === -1) {
     throw new Error('CSV must contain a date-like column (date, time) and a price-like column (close, price).');
@@ -56,7 +60,10 @@ export function parseJSON(content: string): HistoricalDataPoint[] {
   }
   return data.map((item: any) => {
     const dateKey = Object.keys(item).find(k => k.toLowerCase().includes('date') || k.toLowerCase().includes('time'));
-    const priceKey = Object.keys(item).find(k => k.toLowerCase() === 'close' || k.toLowerCase() === 'price');
+    let priceKey = Object.keys(item).find(k => k.toLowerCase() === 'close');
+    if (!priceKey) {
+        priceKey = Object.keys(item).find(k => k.toLowerCase() === 'price');
+    }
     
     if (!dateKey || !priceKey) {
       // Look for a key that could be a price, like max or open if close/price not present
@@ -80,7 +87,7 @@ export function calculateMetrics(
   history: { date: string, value: number }[],
   totalInvested: number,
   riskFreeRate = 0.02
-): Omit<SimulationMetrics, 'liquidationEvents' | 'totalInvested' | 'netProfit' | 'totalReturnPercentage' | 'recurringInvestments'> {
+): Omit<SimulationMetrics, 'liquidationEvents' | 'totalInvested' | 'netProfit' | 'totalReturnPercentage' | 'recurringInvestments' | 'initialInvestment'> {
   if (history.length < 2) {
     const finalValue = history[0]?.value || 0;
     return {
@@ -130,4 +137,33 @@ export function calculateMetrics(
   return {
     finalValue, cagr, sharpeRatio, sortinoRatio, calmarRatio, sterlingRatio, maxDrawdown
   };
+}
+
+
+export function* generateAllocations(numAssets: number, step: number): Generator<number[]> {
+  if (numAssets === 1) {
+    yield [100];
+    return;
+  }
+  
+  const points = [];
+  for(let i = 0; i<= 100; i+= step) points.push(i);
+  if(points[points.length-1] !== 100) points.push(100);
+
+  function* recursiveGenerator(k: number, currentSum: number): Generator<number[]> {
+    if (k === 1) {
+        if (points.includes(100 - currentSum)) {
+            yield [100 - currentSum];
+        }
+        return;
+    }
+    for (const p of points) {
+        if (currentSum + p <= 100) {
+            for (const rest of recursiveGenerator(k - 1, currentSum + p)) {
+                yield [p, ...rest];
+            }
+        }
+    }
+  }
+  yield* recursiveGenerator(numAssets, 0);
 }

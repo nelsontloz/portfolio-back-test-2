@@ -9,11 +9,11 @@ import {
   SimulationMetrics,
 } from './types';
 import { addDays, addMonths, addWeeks, differenceInDays, differenceInMonths, differenceInQuarters, differenceInYears, isSameDay, isSameMonth, isSameWeek, parseISO } from 'date-fns';
-import { calculateMetrics } from './utils';
+import { calculateMetrics, generateAllocations } from './utils';
 
 
 // --- SIMULATION ENGINE ---
-export async function runSimulation({ assets, portfolios, globalSettings }: SimulationArgs): Promise<SimulationResult[]> {
+export async function runSimulation({ assets, portfolios, globalSettings }: { assets: Asset[], portfolios: Portfolio[], globalSettings: {startDate: string | null} }): Promise<SimulationResult[]> {
   if (!globalSettings.startDate || assets.length === 0 || portfolios.length === 0) {
     throw new Error('Start date, assets, and portfolios must be provided.');
   }
@@ -227,33 +227,11 @@ export async function runSimulation({ assets, portfolios, globalSettings }: Simu
 
 
 // --- OPTIMIZER ENGINE ---
-function* generateAllocations(numAssets: number, step: number): Generator<number[]> {
-  if (numAssets === 1) {
-    yield [100];
-    return;
-  }
-  
-  const points = [];
-  for(let i = 0; i<= 100; i+= step) points.push(i);
-  if(points[points.length-1] !== 100) points.push(100);
-
-  function* recursiveGenerator(k: number, currentSum: number): Generator<number[]> {
-    if (k === 1) {
-        if (points.includes(100 - currentSum)) {
-            yield [100 - currentSum];
-        }
-        return;
-    }
-    for (const p of points) {
-        if (currentSum + p <= 100) {
-            for (const rest of recursiveGenerator(k - 1, currentSum + p)) {
-                yield [p, ...rest];
-            }
-        }
-    }
-  }
-  yield* recursiveGenerator(numAssets, 0);
-}
+type SimulationArgs = {
+  assets: Asset[];
+  portfolios: Portfolio[];
+  globalSettings: { startDate: string | null };
+};
 
 export async function runOptimizer(
     { assets, portfolios, globalSettings }: SimulationArgs,
@@ -319,12 +297,14 @@ export async function runOptimizer(
     
     if (baselinePortfolio) {
       const [baselineSim] = await runSimulation({ assets, portfolios: [baselinePortfolio], globalSettings });
-      results.unshift({
-          isBaseline: true,
-          allocations: baselinePortfolio.allocations,
-          leverage: baselinePortfolio.settings.investment.leverage,
-          metrics: baselineSim.metrics
-      });
+      if(baselineSim) {
+        results.unshift({
+            isBaseline: true,
+            allocations: baselinePortfolio.allocations,
+            leverage: baselinePortfolio.settings.investment.leverage,
+            metrics: baselineSim.metrics
+        });
+      }
     }
 
     return results;

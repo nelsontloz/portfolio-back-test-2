@@ -11,7 +11,7 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Progress } from '@/components/ui/progress';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { ArrowDown, ArrowUp, ArrowUpDown, SlidersHorizontal, Info, PlusCircle, Percent, XCircle } from 'lucide-react';
-import { generateAllocations } from '@/lib/simulation';
+import { generateAllocations } from '@/lib/utils';
 import { runOptimizationAction } from '@/app/actions/optimizer';
 import type { OptimizationParameters, OptimizedPortfolioResult } from '@/lib/types';
 import { useToast } from '@/hooks/use-toast';
