@@ -17,6 +17,7 @@ import { useToast } from '@/hooks/use-toast';
 import { DateSelector } from './date-selector';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
+import { PortfolioConfig } from './backtester/portfolio-config';
 
 
 export default function OptimizerTab() {
@@ -38,9 +39,12 @@ export default function OptimizerTab() {
     const [isBaselineEnabled, setIsBaselineEnabled] = useState(true);
     const [isLeverageEnabled, setIsLeverageEnabled] = useState(false);
     
+    const baselinePortfolio = useMemo(() => {
+        return portfolios.find(p => p.id === params.baselinePortfolioId);
+    }, [portfolios, params.baselinePortfolioId]);
+
     const combinationCount = useMemo(() => {
-        const baselinePortfolio = portfolios.find(p => isBaselineEnabled && p.id === params.baselinePortfolioId);
-        if (!baselinePortfolio) return 0;
+        if (!isBaselineEnabled || !baselinePortfolio) return 0;
         
         const numAssets = baselinePortfolio.allocations.length;
         if(numAssets === 0) return 0;
@@ -56,7 +60,7 @@ export default function OptimizerTab() {
 
         return allocationCombinations.length * leverageSteps;
 
-    }, [params, portfolios, isBaselineEnabled, isLeverageEnabled]);
+    }, [params, baselinePortfolio, isBaselineEnabled, isLeverageEnabled]);
     
     const handleStartOptimization = () => {
         if (isBaselineEnabled && !params.baselinePortfolioId) {
@@ -81,7 +85,6 @@ export default function OptimizerTab() {
 
                 const optimizedResults = runOptimizer({ assets, portfolios, globalSettings }, effectiveParams, (p) => setProgress(p * 100));
                 
-                const baselinePortfolio = portfolios.find(p => isBaselineEnabled && p.id === params.baselinePortfolioId);
                 if (baselinePortfolio) {
                     const [baselineSim] = runSimulation({ assets, portfolios: [baselinePortfolio], globalSettings });
                     optimizedResults.unshift({
@@ -184,55 +187,62 @@ export default function OptimizerTab() {
                     <CardDescription>Discover superior strategies by testing thousands of variations.</CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
-                     <div className="grid md:grid-cols-2 gap-6">
-                        <fieldset className="grid gap-4">
-                           <div className="space-y-2">
-                                <div className="flex items-center space-x-2">
-                                  <Switch id="baseline-enabled" checked={isBaselineEnabled} onCheckedChange={setIsBaselineEnabled}/>
-                                  <Label htmlFor="baseline-enabled">Baseline Portfolio</Label>
-                                </div>
-                                <Select value={params.baselinePortfolioId} onValueChange={val => setParams(p => ({ ...p, baselinePortfolioId: val }))} disabled={!isBaselineEnabled}>
-                                    <SelectTrigger><SelectValue placeholder="Select a portfolio" /></SelectTrigger>
-                                    <SelectContent>
-                                        {portfolios.map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
-                                    </SelectContent>
-                                </Select>
-                            </div>
-                            <div className="space-y-2">
-                                <Label>Allocation Step (%)</Label>
-                                <Input type="number" value={params.allocationStep} onChange={e => setParams(p => ({ ...p, allocationStep: parseFloat(e.target.value) || 10 }))} min="1" max="50" />
-                            </div>
-                            <div className="space-y-2">
-                                <div className="flex items-center space-x-2">
-                                    <Switch id="leverage-enabled" checked={isLeverageEnabled} onCheckedChange={setIsLeverageEnabled} />
-                                    <Label htmlFor="leverage-enabled">Leverage Range</Label>
-                                </div>
-                                <div className="grid grid-cols-3 gap-2">
-                                    <div>
-                                        <Label htmlFor="leverage-min" className="text-xs text-muted-foreground">Min</Label>
-                                        <Input id="leverage-min" type="number" placeholder="Min" value={params.leverage.min} onChange={e => setParams(p => ({ ...p, leverage: { ...p.leverage, min: parseFloat(e.target.value) || 1 }}))} disabled={!isLeverageEnabled} />
+                     <div className="grid md:grid-cols-2 gap-6 items-start">
+                        <div className='space-y-6'>
+                            <fieldset className="grid gap-4">
+                               <div className="space-y-2">
+                                    <div className="flex items-center space-x-2">
+                                      <Switch id="baseline-enabled" checked={isBaselineEnabled} onCheckedChange={setIsBaselineEnabled}/>
+                                      <Label htmlFor="baseline-enabled">Baseline Portfolio</Label>
                                     </div>
-                                    <div>
-                                        <Label htmlFor="leverage-max" className="text-xs text-muted-foreground">Max</Label>
-                                        <Input id="leverage-max" type="number" placeholder="Max" value={params.leverage.max} onChange={e => setParams(p => ({ ...p, leverage: { ...p.leverage, max: parseFloat(e.target.value) || 1 }}))} disabled={!isLeverageEnabled} />
+                                    <Select value={params.baselinePortfolioId} onValueChange={val => setParams(p => ({ ...p, baselinePortfolioId: val }))} disabled={!isBaselineEnabled}>
+                                        <SelectTrigger><SelectValue placeholder="Select a portfolio" /></SelectTrigger>
+                                        <SelectContent>
+                                            {portfolios.map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
+                                        </SelectContent>
+                                    </Select>
+                                </div>
+                                <div className="space-y-2">
+                                    <Label>Allocation Step (%)</Label>
+                                    <Input type="number" value={params.allocationStep} onChange={e => setParams(p => ({ ...p, allocationStep: parseFloat(e.target.value) || 10 }))} min="1" max="50" />
+                                </div>
+                                <div className="space-y-2">
+                                    <div className="flex items-center space-x-2">
+                                        <Switch id="leverage-enabled" checked={isLeverageEnabled} onCheckedChange={setIsLeverageEnabled} />
+                                        <Label htmlFor="leverage-enabled">Leverage Range</Label>
                                     </div>
-                                    <div>
-                                        <Label htmlFor="leverage-step" className="text-xs text-muted-foreground">Step</Label>
-                                        <Input id="leverage-step" type="number" placeholder="Step" value={params.leverage.step} onChange={e => setParams(p => ({ ...p, leverage: { ...p.leverage, step: parseFloat(e.target.value) || 0.1 }}))} disabled={!isLeverageEnabled} />
+                                    <div className="grid grid-cols-3 gap-2">
+                                        <div>
+                                            <Label htmlFor="leverage-min" className="text-xs text-muted-foreground">Min</Label>
+                                            <Input id="leverage-min" type="number" placeholder="Min" value={params.leverage.min} onChange={e => setParams(p => ({ ...p, leverage: { ...p.leverage, min: parseFloat(e.target.value) || 1 }}))} disabled={!isLeverageEnabled} />
+                                        </div>
+                                        <div>
+                                            <Label htmlFor="leverage-max" className="text-xs text-muted-foreground">Max</Label>
+                                            <Input id="leverage-max" type="number" placeholder="Max" value={params.leverage.max} onChange={e => setParams(p => ({ ...p, leverage: { ...p.leverage, max: parseFloat(e.target.value) || 1 }}))} disabled={!isLeverageEnabled} />
+                                        </div>
+                                        <div>
+                                            <Label htmlFor="leverage-step" className="text-xs text-muted-foreground">Step</Label>
+                                            <Input id="leverage-step" type="number" placeholder="Step" value={params.leverage.step} onChange={e => setParams(p => ({ ...p, leverage: { ...p.leverage, step: parseFloat(e.target.value) || 0.1 }}))} disabled={!isLeverageEnabled} />
+                                        </div>
                                     </div>
                                 </div>
+                            </fieldset>
+                             <fieldset className="grid gap-4">
+                                <DateSelector
+                                    label="Optimization Start Date"
+                                    description="This date range will be used for calculating optimizer metrics."
+                                    date={globalSettings.startDate}
+                                    setDate={setGlobalStartDate}
+                                    disabled={assets.length === 0}
+                                    minDate={minDate}
+                                />
+                            </fieldset>
+                        </div>
+                        {baselinePortfolio && isBaselineEnabled && (
+                            <div className="row-span-2">
+                                <PortfolioConfig portfolio={baselinePortfolio} />
                             </div>
-                        </fieldset>
-                         <fieldset className="grid gap-4">
-                            <DateSelector
-                                label="Optimization Start Date"
-                                description="This date range will be used for calculating optimizer metrics."
-                                date={globalSettings.startDate}
-                                setDate={setGlobalStartDate}
-                                disabled={assets.length === 0}
-                                minDate={minDate}
-                            />
-                        </fieldset>
+                        )}
                     </div>
                     <div className="flex items-center gap-4">
                         <Button onClick={handleStartOptimization} disabled={isOptimizing}>
@@ -317,3 +327,5 @@ export default function OptimizerTab() {
         </div>
     );
 }
+
+    
