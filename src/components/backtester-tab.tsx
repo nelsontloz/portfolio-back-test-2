@@ -22,7 +22,7 @@ export default function BacktesterTab() {
   const [isSimulating, setIsSimulating] = useState(false);
   const { toast } = useToast();
 
-  const handleRunSimulation = () => {
+  const handleRunSimulation = async () => {
     if (!globalSettings.startDate) {
       toast({
         variant: "destructive",
@@ -31,7 +31,7 @@ export default function BacktesterTab() {
       });
       return;
     }
-    if (portfolios.some(p => p.allocations.reduce((sum, alloc) => sum + alloc.percentage, 0) !== 100)) {
+    if (portfolios.some(p => Math.abs(p.allocations.reduce((sum, alloc) => sum + alloc.percentage, 0) - 100) > 0.01)) {
        toast({
         variant: "destructive",
         title: "Simulation Error",
@@ -41,23 +41,21 @@ export default function BacktesterTab() {
     }
 
     setIsSimulating(true);
-    // Use timeout to allow UI to update to loading state
-    setTimeout(() => {
-      try {
-        const simulationResults = runSimulation({ assets, portfolios, globalSettings });
-        setResults(simulationResults);
-      } catch (error) {
-        console.error("Simulation failed:", error);
-        toast({
-          variant: "destructive",
-          title: "Simulation Failed",
-          description: error instanceof Error ? error.message : "An unknown error occurred.",
-        });
-        setResults(null);
-      } finally {
-        setIsSimulating(false);
-      }
-    }, 50);
+    
+    try {
+      const simulationResults = await runSimulation({ assets, portfolios, globalSettings });
+      setResults(simulationResults);
+    } catch (error) {
+      console.error("Simulation failed:", error);
+      toast({
+        variant: "destructive",
+        title: "Simulation Failed",
+        description: error instanceof Error ? error.message : "An unknown error occurred.",
+      });
+      setResults(null);
+    } finally {
+      setIsSimulating(false);
+    }
   };
 
   if (results) {

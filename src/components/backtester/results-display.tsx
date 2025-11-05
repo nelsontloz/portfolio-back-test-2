@@ -8,7 +8,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { ArrowLeft, Maximize, Minimize } from 'lucide-react';
 import { ResponsiveContainer, LineChart, CartesianGrid, XAxis, YAxis, Tooltip, Legend, Line, AreaChart, Area, Brush, ReferenceLine } from 'recharts';
 import { format } from 'date-fns';
-import { calculateMetrics } from '@/lib/simulation';
+import { calculateMetrics } from '@/lib/utils';
 import { Skeleton } from '../ui/skeleton';
 
 type ResultsDisplayProps = {
@@ -66,7 +66,7 @@ export function ResultsDisplay({ results, onBack }: ResultsDisplayProps) {
                 new Date(inv.date) >= new Date(slicedHistory[0].date) && new Date(inv.date) <= new Date(slicedHistory[slicedHistory.length-1].date)
             ).reduce((sum, inv) => sum + inv.amount, 0);
 
-          newScopedMetrics[result.portfolioId] = calculateMetrics(slicedHistory, initialInvestment);
+          newScopedMetrics[result.portfolioId] = calculateMetrics(slicedHistory, initialInvestment) as SimulationResult['metrics'];
         }
       }
       setScopedMetrics(newScopedMetrics);

@@ -1,6 +1,6 @@
 
 'use client';
-import { useState, useMemo, useEffect, useRef } from 'react';
+import { useState, useMemo, useEffect, useRef, useTransition } from 'react';
 import { usePortfolioStore, usePortfolioActions } from '@/context/portfolio-context';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -11,7 +11,8 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Progress } from '@/components/ui/progress';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { ArrowDown, ArrowUp, ArrowUpDown, SlidersHorizontal, Info, PlusCircle, Percent, XCircle } from 'lucide-react';
-import { runOptimizer, runSimulation, generateAllocations } from '@/lib/simulation';
+import { generateAllocations } from '@/lib/simulation';
+import { runOptimizationAction } from '@/app/actions/optimizer';
 import type { OptimizationParameters, OptimizedPortfolioResult } from '@/lib/types';
 import { useToast } from '@/hooks/use-toast';
 import { DateSelector } from './date-selector';
@@ -32,16 +33,14 @@ export default function OptimizerTab() {
     });
     const [results, setResults] = useState<OptimizedPortfolioResult[] | null>(null);
     const [isOptimizing, setIsOptimizing] = useState(false);
-    const [progress, setProgress] = useState(0);
+    const [isPending, startTransition] = useTransition();
+
     const [sortConfig, setSortConfig] = useState<{ key: keyof OptimizedPortfolioResult['metrics']; direction: 'asc' | 'desc' }>({ key: 'sharpeRatio', direction: 'desc' });
     const [filters, setFilters] = useState({ minCagr: '', maxDrawdown: ''});
 
     const [isBaselineEnabled, setIsBaselineEnabled] = useState(true);
     const [isLeverageEnabled, setIsLeverageEnabled] = useState(false);
     
-    const optimizationWorkerRef = useRef<Generator<OptimizedPortfolioResult> | null>(null);
-    const isCancelledRef = useRef(false);
-
     const baselinePortfolio = useMemo(() => {
         return portfolios.find(p => p.id === params.baselinePortfolioId);
     }, [portfolios, params.baselinePortfolioId]);
@@ -74,43 +73,6 @@ export default function OptimizerTab() {
 
     }, [params, baselinePortfolio, isBaselineEnabled, isLeverageEnabled, assets]);
     
-    const processBatch = (totalCombinations: number, currentResults: OptimizedPortfolioResult[]) => {
-      if (!optimizationWorkerRef.current || isCancelledRef.current) {
-        setIsOptimizing(false);
-        return;
-      }
-
-      const batchSize = 100;
-      let batchCount = 0;
-      
-      while(batchCount < batchSize) {
-        const { value, done } = optimizationWorkerRef.current.next();
-        if(done) {
-          const finalResults = [...currentResults];
-          if (baselinePortfolio) {
-              const [baselineSim] = runSimulation({ assets, portfolios: [baselinePortfolio], globalSettings });
-              finalResults.unshift({
-                  isBaseline: true,
-                  allocations: baselinePortfolio.allocations,
-                  leverage: baselinePortfolio.settings.investment.leverage,
-                  metrics: baselineSim.metrics
-              });
-          }
-          setResults(finalResults);
-          setIsOptimizing(false);
-          setProgress(100);
-          return;
-        }
-        currentResults.push(value);
-        batchCount++;
-      }
-      
-      const newProgress = (currentResults.length / totalCombinations) * 100;
-      setProgress(newProgress);
-
-      setTimeout(() => processBatch(totalCombinations, currentResults), 0);
-    };
-
     const handleStartOptimization = () => {
         if (isBaselineEnabled && !params.baselinePortfolioId) {
             toast({ variant: 'destructive', title: 'Error', description: 'Please select a baseline portfolio or disable it.' });
@@ -122,38 +84,31 @@ export default function OptimizerTab() {
         }
         
         setIsOptimizing(true);
-        setProgress(0);
         setResults(null);
-        isCancelledRef.current = false;
         
-        try {
-            const effectiveParams = { ...params };
-            if (!isLeverageEnabled) {
-                effectiveParams.leverage = { min: 1, max: 1, step: 1 };
-            }
-            if(!isBaselineEnabled) {
-                effectiveParams.baselinePortfolioId = '';
-            }
-            
-            const optimizerArgs = { assets, portfolios, globalSettings };
-            const total = combinationCount;
-            
-            optimizationWorkerRef.current = runOptimizer(optimizerArgs, effectiveParams);
-            processBatch(total, []);
+        startTransition(async () => {
+            try {
+                const effectiveParams = { ...params };
+                if (!isLeverageEnabled) {
+                    effectiveParams.leverage = { min: 1, max: 1, step: 1 };
+                }
+                if(!isBaselineEnabled) {
+                    effectiveParams.baselinePortfolioId = '';
+                }
+                
+                const optimizerArgs = { assets, portfolios, globalSettings };
+                
+                const optimizationResults = await runOptimizationAction(optimizerArgs, effectiveParams);
 
-        } catch(e) {
-            toast({ variant: 'destructive', title: 'Optimization Failed', description: (e as Error).message });
-            setIsOptimizing(false);
-        }
+                setResults(optimizationResults);
+
+            } catch(e) {
+                toast({ variant: 'destructive', title: 'Optimization Failed', description: (e as Error).message });
+            } finally {
+                setIsOptimizing(false);
+            }
+        });
     };
-    
-    const handleCancelOptimization = () => {
-      isCancelledRef.current = true;
-      optimizationWorkerRef.current = null;
-      setIsOptimizing(false);
-      setProgress(0);
-      toast({ title: 'Optimization Cancelled' });
-    }
 
     const filteredAndSortedResults = useMemo(() => {
         if (!results) return [];
@@ -240,10 +195,10 @@ export default function OptimizerTab() {
                                <legend className="text-sm font-medium px-1 -ml-1">Parameters</legend>
                                <div className="space-y-2">
                                     <div className="flex items-center space-x-2">
-                                      <Switch id="baseline-enabled" checked={isBaselineEnabled} onCheckedChange={setIsBaselineEnabled} disabled={isOptimizing}/>
+                                      <Switch id="baseline-enabled" checked={isBaselineEnabled} onCheckedChange={setIsBaselineEnabled} disabled={isOptimizing || isPending}/>
                                       <Label htmlFor="baseline-enabled">Use a Baseline Portfolio</Label>
                                     </div>
-                                    <Select value={params.baselinePortfolioId} onValueChange={val => setParams(p => ({ ...p, baselinePortfolioId: val }))} disabled={!isBaselineEnabled || portfolios.length === 0 || isOptimizing}>
+                                    <Select value={params.baselinePortfolioId} onValueChange={val => setParams(p => ({ ...p, baselinePortfolioId: val }))} disabled={!isBaselineEnabled || portfolios.length === 0 || isOptimizing || isPending}>
                                         <SelectTrigger><SelectValue placeholder="Select a portfolio" /></SelectTrigger>
                                         <SelectContent>
                                             {portfolios.map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
@@ -252,25 +207,25 @@ export default function OptimizerTab() {
                                 </div>
                                 <div className="space-y-2">
                                     <Label>Allocation Step (%)</Label>
-                                    <Input type="number" value={params.allocationStep} onChange={e => setParams(p => ({ ...p, allocationStep: parseFloat(e.target.value) || 10 }))} min="1" max="50" disabled={isOptimizing}/>
+                                    <Input type="number" value={params.allocationStep} onChange={e => setParams(p => ({ ...p, allocationStep: parseFloat(e.target.value) || 10 }))} min="1" max="50" disabled={isOptimizing || isPending}/>
                                 </div>
                                 <div className="space-y-2">
                                     <div className="flex items-center space-x-2">
-                                        <Switch id="leverage-enabled" checked={isLeverageEnabled} onCheckedChange={setIsLeverageEnabled} disabled={isOptimizing} />
+                                        <Switch id="leverage-enabled" checked={isLeverageEnabled} onCheckedChange={setIsLeverageEnabled} disabled={isOptimizing || isPending} />
                                         <Label htmlFor="leverage-enabled">Vary Leverage</Label>
                                     </div>
                                     <div className="grid grid-cols-3 gap-2">
                                         <div>
                                             <Label htmlFor="leverage-min" className="text-xs text-muted-foreground">Min</Label>
-                                            <Input id="leverage-min" type="number" placeholder="Min" value={params.leverage.min} onChange={e => setParams(p => ({ ...p, leverage: { ...p.leverage, min: parseFloat(e.target.value) || 1 }}))} disabled={!isLeverageEnabled || isOptimizing} />
+                                            <Input id="leverage-min" type="number" placeholder="Min" value={params.leverage.min} onChange={e => setParams(p => ({ ...p, leverage: { ...p.leverage, min: parseFloat(e.target.value) || 1 }}))} disabled={!isLeverageEnabled || isOptimizing || isPending} />
                                         </div>
                                         <div>
                                             <Label htmlFor="leverage-max" className="text-xs text-muted-foreground">Max</Label>
-                                            <Input id="leverage-max" type="number" placeholder="Max" value={params.leverage.max} onChange={e => setParams(p => ({ ...p, leverage: { ...p.leverage, max: parseFloat(e.target.value) || 1 }}))} disabled={!isLeverageEnabled || isOptimizing} />
+                                            <Input id="leverage-max" type="number" placeholder="Max" value={params.leverage.max} onChange={e => setParams(p => ({ ...p, leverage: { ...p.leverage, max: parseFloat(e.target.value) || 1 }}))} disabled={!isLeverageEnabled || isOptimizing || isPending} />
                                         </div>
                                         <div>
                                             <Label htmlFor="leverage-step" className="text-xs text-muted-foreground">Step</Label>
-                                            <Input id="leverage-step" type="number" placeholder="Step" value={params.leverage.step} onChange={e => setParams(p => ({ ...p, leverage: { ...p.leverage, step: parseFloat(e.target.value) || 0.1 }}))} disabled={!isLeverageEnabled || isOptimizing} />
+                                            <Input id="leverage-step" type="number" placeholder="Step" value={params.leverage.step} onChange={e => setParams(p => ({ ...p, leverage: { ...p.leverage, step: parseFloat(e.target.value) || 0.1 }}))} disabled={!isLeverageEnabled || isOptimizing || isPending} />
                                         </div>
                                     </div>
                                 </div>
@@ -282,7 +237,7 @@ export default function OptimizerTab() {
                                     description="This date range will be used for calculating optimizer metrics."
                                     date={globalSettings.startDate}
                                     setDate={setGlobalStartDate}
-                                    disabled={assets.length === 0 || isOptimizing}
+                                    disabled={assets.length === 0 || isOptimizing || isPending}
                                     minDate={minDate}
                                 />
                             </fieldset>
@@ -294,33 +249,27 @@ export default function OptimizerTab() {
                         )}
                     </div>
                     <div className="flex items-center gap-4 pt-4">
-                        {!isOptimizing ? (
-                          <Button onClick={handleStartOptimization} disabled={isOptimizing || (isBaselineEnabled && !baselinePortfolio)}>
-                              <SlidersHorizontal /> Start Optimization
-                          </Button>
-                        ) : (
-                          <Button onClick={handleCancelOptimization} variant="destructive">
-                              <XCircle /> Cancel Optimization
-                          </Button>
-                        )}
+                      <Button onClick={handleStartOptimization} disabled={isOptimizing || isPending || (isBaselineEnabled && !baselinePortfolio)}>
+                          <SlidersHorizontal /> {isOptimizing || isPending ? 'Optimizing...' : 'Start Optimization'}
+                      </Button>
                         <p className="text-sm text-muted-foreground">
-                            {!isOptimizing && combinationCount > 0 && `~${combinationCount.toLocaleString()} combinations will be tested.`}
+                            {!isOptimizing && !isPending && combinationCount > 0 && `~${combinationCount.toLocaleString()} combinations will be tested.`}
                         </p>
                     </div>
                 </CardContent>
             </Card>
 
-            {(isOptimizing || results) && (
+            {(isOptimizing || isPending || results) && (
                 <Card>
                     <CardHeader>
                         <CardTitle>Optimization Results</CardTitle>
                         <CardDescription>Top 100 results from the optimization run. Click headers to sort.</CardDescription>
                     </CardHeader>
                     <CardContent className="space-y-4">
-                        {isOptimizing && (
+                        {(isOptimizing || isPending) && (
                             <div className="flex items-center gap-4">
-                                <Progress value={progress} className="w-full" />
-                                <span className="text-sm font-medium text-muted-foreground">{Math.round(progress)}%</span>
+                                <Progress value={undefined} className="w-full h-2 animate-pulse" />
+                                <span className="text-sm font-medium text-muted-foreground">Calculating...</span>
                             </div>
                         )}
                         {results && (

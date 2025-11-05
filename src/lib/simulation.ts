@@ -1,3 +1,4 @@
+'use server';
 
 import {
   Asset,
@@ -8,73 +9,11 @@ import {
   SimulationMetrics,
 } from './types';
 import { addDays, addMonths, addWeeks, differenceInDays, differenceInMonths, differenceInQuarters, differenceInYears, isSameDay, isSameMonth, isSameWeek, parseISO } from 'date-fns';
-
-type SimulationArgs = {
-  assets: Asset[];
-  portfolios: Portfolio[];
-  globalSettings: { startDate: string | null };
-};
-
-// --- METRICS CALCULATION ---
-export function calculateMetrics(
-  history: { date: string, value: number }[],
-  totalInvested: number,
-  riskFreeRate = 0.02
-): Omit<SimulationMetrics, 'liquidationEvents' | 'totalInvested' | 'netProfit' | 'totalReturnPercentage' | 'recurringInvestments'> {
-  if (history.length < 2) {
-    const finalValue = history[0]?.value || 0;
-    return {
-      finalValue, cagr: 0, sharpeRatio: 0, sortinoRatio: 0, calmarRatio: 0, sterlingRatio: 0, maxDrawdown: 0
-    };
-  }
-
-  const finalValue = history[history.length - 1].value;
-  
-  const years = differenceInDays(parseISO(history[history.length - 1].date), parseISO(history[0].date)) / 365.25;
-  const initialValue = history[0].value > 0 ? history[0].value : 1;
-  const cagr = years > 0 ? Math.pow(finalValue / initialValue, 1 / years) - 1 : 0;
-
-  let peak = 0;
-  let maxDrawdown = 0;
-  const returns: number[] = [];
-  const negReturns: number[] = [];
-
-  for (let i = 1; i < history.length; i++) {
-    const prevValue = history[i-1].value;
-    peak = Math.max(peak, prevValue);
-    const drawdown = peak > 0 ? (peak - history[i].value) / peak : 0;
-    if (drawdown > maxDrawdown) maxDrawdown = drawdown;
-    
-    if (prevValue > 0) {
-      const dailyReturn = (history[i].value / prevValue) - 1;
-      returns.push(dailyReturn);
-      if(dailyReturn < 0) negReturns.push(dailyReturn);
-    }
-  }
-
-  const avgReturn = returns.reduce((a, b) => a + b, 0) / (returns.length || 1);
-  const stdDev = Math.sqrt(returns.map(x => Math.pow(x - avgReturn, 2)).reduce((a, b) => a + b, 0) / (returns.length || 1));
-  const annualizedStdDev = stdDev * Math.sqrt(252);
-  
-  const negStdDev = Math.sqrt(negReturns.map(x => Math.pow(x, 2)).reduce((a, b) => a + b, 0) / (negReturns.length || 1));
-  const annualizedNegStdDev = negStdDev * Math.sqrt(252);
-
-  const annualizedAvgReturn = Math.pow(1 + avgReturn, 252) -1;
-
-  const sharpeRatio = annualizedStdDev > 0 ? (annualizedAvgReturn - riskFreeRate) / annualizedStdDev : 0;
-  const sortinoRatio = annualizedNegStdDev > 0 ? (annualizedAvgReturn - riskFreeRate) / annualizedNegStdDev : 0;
-  
-  const calmarRatio = maxDrawdown > 0 ? cagr / maxDrawdown : 0;
-  const sterlingRatio = maxDrawdown > 0 ? cagr / maxDrawdown : 0; // Simplified Sterling Ratio
-
-  return {
-    finalValue, cagr, sharpeRatio, sortinoRatio, calmarRatio, sterlingRatio, maxDrawdown
-  };
-}
+import { calculateMetrics } from './utils';
 
 
 // --- SIMULATION ENGINE ---
-export function runSimulation({ assets, portfolios, globalSettings }: SimulationArgs): SimulationResult[] {
+export async function runSimulation({ assets, portfolios, globalSettings }: SimulationArgs): Promise<SimulationResult[]> {
   if (!globalSettings.startDate || assets.length === 0 || portfolios.length === 0) {
     throw new Error('Start date, assets, and portfolios must be provided.');
   }
@@ -288,7 +227,7 @@ export function runSimulation({ assets, portfolios, globalSettings }: Simulation
 
 
 // --- OPTIMIZER ENGINE ---
-export function* generateAllocations(numAssets: number, step: number): Generator<number[]> {
+function* generateAllocations(numAssets: number, step: number): Generator<number[]> {
   if (numAssets === 1) {
     yield [100];
     return;
@@ -316,10 +255,10 @@ export function* generateAllocations(numAssets: number, step: number): Generator
   yield* recursiveGenerator(numAssets, 0);
 }
 
-export function* runOptimizer(
+export async function runOptimizer(
     { assets, portfolios, globalSettings }: SimulationArgs,
     params: OptimizationParameters
-): Generator<OptimizedPortfolioResult> {
+): Promise<OptimizedPortfolioResult[]> {
     const baselinePortfolio = portfolios.find(p => p.id === params.baselinePortfolioId);
     
     if (params.baselinePortfolioId && !baselinePortfolio) {
@@ -339,7 +278,7 @@ export function* runOptimizer(
     
     const assetIds = availableAssets.map(a => a.id);
     
-    const allocationCombinations = generateAllocations(assetIds.length, params.allocationStep);
+    const allocationCombinations = Array.from(generateAllocations(assetIds.length, params.allocationStep));
     
     const leverageRange: number[] = [];
     if(params.leverage.step > 0 && params.leverage.max >= params.leverage.min){
@@ -348,6 +287,8 @@ export function* runOptimizer(
         }
     }
     if(leverageRange.length === 0) leverageRange.push(1);
+    
+    const results: OptimizedPortfolioResult[] = [];
 
     for (const allocations of allocationCombinations) {
         for (const leverage of leverageRange) {
@@ -365,14 +306,26 @@ export function* runOptimizer(
                 allocations: allocations.map((p, i) => ({ assetId: assetIds[i], percentage: p }))
             };
             
-            const [simResult] = runSimulation({ assets: availableAssets, portfolios: [newPortfolio], globalSettings });
+            const [simResult] = await runSimulation({ assets: availableAssets, portfolios: [newPortfolio], globalSettings });
             if (simResult) {
-                yield {
+                results.push({
                     allocations: newPortfolio.allocations,
                     leverage: newPortfolio.settings.investment.leverage,
                     metrics: simResult.metrics
-                };
+                });
             }
         }
     }
+    
+    if (baselinePortfolio) {
+      const [baselineSim] = await runSimulation({ assets, portfolios: [baselinePortfolio], globalSettings });
+      results.unshift({
+          isBaseline: true,
+          allocations: baselinePortfolio.allocations,
+          leverage: baselinePortfolio.settings.investment.leverage,
+          metrics: baselineSim.metrics
+      });
+    }
+
+    return results;
 }
