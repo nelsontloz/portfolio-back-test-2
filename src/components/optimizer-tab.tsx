@@ -1,0 +1,236 @@
+
+'use client';
+import { useState, useMemo } from 'react';
+import { usePortfolioStore, usePortfolioActions } from '@/context/portfolio-context';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Input } from '@/components/ui/input';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Progress } from '@/components/ui/progress';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { ArrowUpDown, SlidersHorizontal, Info, PlusCircle, Percent } from 'lucide-react';
+import { runOptimizer, runSimulation } from '@/lib/simulation';
+import type { OptimizationParameters, OptimizedPortfolioResult } from '@/lib/types';
+import { useToast } from '@/hooks/use-toast';
+
+
+export default function OptimizerTab() {
+    const { assets, portfolios, globalSettings } = usePortfolioStore(s => s);
+    const { addPortfolio } = usePortfolioActions();
+    const { toast } = useToast();
+    
+    const [params, setParams] = useState<OptimizationParameters>({
+        baselinePortfolioId: '',
+        allocationStep: 10,
+        leverage: { min: 1, max: 2, step: 0.5 },
+    });
+    const [results, setResults] = useState<OptimizedPortfolioResult[] | null>(null);
+    const [isOptimizing, setIsOptimizing] = useState(false);
+    const [progress, setProgress] = useState(0);
+    const [sortConfig, setSortConfig] = useState<{ key: keyof OptimizedPortfolioResult['metrics']; direction: 'asc' | 'desc' }>({ key: 'sharpeRatio', direction: 'desc' });
+    const [filters, setFilters] = useState({ minCagr: '', maxDrawdown: ''});
+    
+    const handleStartOptimization = () => {
+        if (!params.baselinePortfolioId || !globalSettings.startDate) {
+            toast({ variant: 'destructive', title: 'Error', description: 'Please select a baseline portfolio and set a global start date.' });
+            return;
+        }
+        
+        setIsOptimizing(true);
+        setProgress(0);
+        setResults(null);
+        
+        setTimeout(() => {
+            try {
+                const optimizedResults = runOptimizer({ assets, portfolios, globalSettings }, params, (p) => setProgress(p * 100));
+                
+                // Add baseline for comparison
+                const baselinePortfolio = portfolios.find(p => p.id === params.baselinePortfolioId);
+                if (baselinePortfolio) {
+                    const [baselineSim] = runSimulation({ assets, portfolios: [baselinePortfolio], globalSettings });
+                    optimizedResults.unshift({
+                        isBaseline: true,
+                        allocations: baselinePortfolio.allocations,
+                        leverage: baselinePortfolio.settings.investment.leverage,
+                        metrics: baselineSim.metrics
+                    });
+                }
+                
+                setResults(optimizedResults);
+
+            } catch(e) {
+                toast({ variant: 'destructive', title: 'Optimization Failed', description: (e as Error).message });
+            } finally {
+                setIsOptimizing(false);
+            }
+        }, 50)
+    };
+    
+    const filteredAndSortedResults = useMemo(() => {
+        if (!results) return [];
+        
+        const minCagr = parseFloat(filters.minCagr) / 100;
+        const maxDrawdown = parseFloat(filters.maxDrawdown) / 100;
+
+        return results.filter(r => {
+            let pass = true;
+            if (!isNaN(minCagr) && r.metrics.cagr < minCagr) pass = false;
+            if (!isNaN(maxDrawdown) && r.metrics.maxDrawdown > maxDrawdown) pass = false;
+            return pass;
+        }).sort((a, b) => {
+            if (!sortConfig) return 0;
+            if (a.isBaseline) return -1;
+            if (b.isBaseline) return 1;
+            const aValue = a.metrics[sortConfig.key];
+            const bValue = b.metrics[sortConfig.key];
+            if (aValue < bValue) return sortConfig.direction === 'asc' ? -1 : 1;
+            if (aValue > bValue) return sortConfig.direction === 'asc' ? 1 : -1;
+            return 0;
+        });
+
+    }, [results, filters, sortConfig]);
+
+    const handleSort = (key: keyof OptimizedPortfolioResult['metrics']) => {
+        let direction: 'asc' | 'desc' = 'desc';
+        if (sortConfig && sortConfig.key === key && sortConfig.direction === 'desc') {
+            direction = 'asc';
+        }
+        setSortConfig({ key, direction });
+    };
+
+    const handleAddOptimizedPortfolio = (result: OptimizedPortfolioResult) => {
+        const baseline = portfolios.find(p => p.id === params.baselinePortfolioId);
+        if(!baseline) return;
+
+        addPortfolio({
+            name: `Opt - ${assets.find(a => a.id === result.allocations[0].assetId)?.name?.substring(0,4)} ${result.allocations[0].percentage.toFixed(0)}%`.substring(0, 25),
+            allocations: result.allocations,
+            settings: {
+                ...baseline.settings,
+                investment: {
+                    ...baseline.settings.investment,
+                    leverage: result.leverage,
+                }
+            }
+        });
+        toast({ title: 'Portfolio Added', description: `A new portfolio has been added to the backtester tab.` });
+    };
+
+    if (portfolios.length === 0 || assets.length === 0) {
+        return (
+            <Alert>
+                <Info className="h-4 w-4" />
+                <AlertTitle>Setup Required</AlertTitle>
+                <AlertDescription>
+                    Please add at least one asset and one portfolio in the Backtester tab to use the Optimizer.
+                </AlertDescription>
+            </Alert>
+        )
+    }
+
+    return (
+        <div className="space-y-6">
+            <Card>
+                <CardHeader>
+                    <CardTitle>Portfolio Optimizer</CardTitle>
+                    <CardDescription>Discover superior strategies by testing thousands of variations.</CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                    <div className="grid md:grid-cols-2 gap-4">
+                        <div className="space-y-2">
+                            <Label>Baseline Portfolio</Label>
+                            <Select value={params.baselinePortfolioId} onValueChange={val => setParams(p => ({ ...p, baselinePortfolioId: val }))}>
+                                <SelectTrigger><SelectValue placeholder="Select a portfolio" /></SelectTrigger>
+                                <SelectContent>
+                                    {portfolios.map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
+                                </SelectContent>
+                            </Select>
+                        </div>
+                        <div className="space-y-2">
+                            <Label>Allocation Step (%)</Label>
+                            <Input type="number" value={params.allocationStep} onChange={e => setParams(p => ({ ...p, allocationStep: parseFloat(e.target.value) || 10 }))} min="1" max="50" />
+                        </div>
+                    </div>
+                    <div className="space-y-2">
+                        <Label>Leverage Range</Label>
+                        <div className="grid grid-cols-3 gap-2">
+                             <Input type="number" placeholder="Min" value={params.leverage.min} onChange={e => setParams(p => ({ ...p, leverage: { ...p.leverage, min: parseFloat(e.target.value) || 1 }}))} />
+                             <Input type="number" placeholder="Max" value={params.leverage.max} onChange={e => setParams(p => ({ ...p, leverage: { ...p.leverage, max: parseFloat(e.target.value) || 1 }}))} />
+                             <Input type="number" placeholder="Step" value={params.leverage.step} onChange={e => setParams(p => ({ ...p, leverage: { ...p.leverage, step: parseFloat(e.target.value) || 0.1 }}))} />
+                        </div>
+                    </div>
+                    <Button onClick={handleStartOptimization} disabled={isOptimizing}>
+                        <SlidersHorizontal /> {isOptimizing ? 'Optimizing...' : 'Start Optimization'}
+                    </Button>
+                </CardContent>
+            </Card>
+
+            {(isOptimizing || results) && (
+                <Card>
+                    <CardHeader>
+                        <CardTitle>Optimization Results</CardTitle>
+                        <CardDescription>Top 100 results from the optimization run. Click headers to sort.</CardDescription>
+                    </CardHeader>
+                    <CardContent className="space-y-4">
+                        {isOptimizing && <Progress value={progress} className="w-full" />}
+                        {results && (
+                           <>
+                            <div className="grid grid-cols-2 gap-4">
+                               <div className="flex items-center gap-2">
+                                  <Label htmlFor='min-cagr'>Min CAGR</Label>
+                                  <Input id="min-cagr" type="number" placeholder="e.g. 15" value={filters.minCagr} onChange={e => setFilters(f => ({...f, minCagr: e.target.value}))} className="h-8" />
+                                  <Percent className="h-4 w-4 text-muted-foreground" />
+                               </div>
+                                <div className="flex items-center gap-2">
+                                  <Label htmlFor='max-drawdown'>Max Drawdown</Label>
+                                  <Input id="max-drawdown" type="number" placeholder="e.g. 20" value={filters.maxDrawdown} onChange={e => setFilters(f => ({...f, maxDrawdown: e.target.value}))} className="h-8" />
+                                  <Percent className="h-4 w-4 text-muted-foreground" />
+                               </div>
+                            </div>
+                           <div className="overflow-x-auto">
+                            <Table>
+                                <TableHeader>
+                                    <TableRow>
+                                        <TableHead>Allocations</TableHead>
+                                        <TableHead>Leverage</TableHead>
+                                        <TableHead onClick={() => handleSort('cagr')} className="cursor-pointer">CAGR <ArrowUpDown className="inline h-4 w-4" /></TableHead>
+                                        <TableHead onClick={() => handleSort('maxDrawdown')} className="cursor-pointer">Max Drawdown <ArrowUpDown className="inline h-4 w-4" /></TableHead>
+                                        <TableHead onClick={() => handleSort('sharpeRatio')} className="cursor-pointer">Sharpe <ArrowUpDown className="inline h-4 w-4" /></TableHead>
+                                        <TableHead onClick={() => handleSort('sortinoRatio')} className="cursor-pointer">Sortino <ArrowUpDown className="inline h-4 w-4" /></TableHead>
+                                        <TableHead></TableHead>
+                                    </TableRow>
+                                </TableHeader>
+                                <TableBody>
+                                    {filteredAndSortedResults.slice(0, 100).map((r, i) => (
+                                        <TableRow key={i} className={r.isBaseline ? 'bg-accent/50' : ''}>
+                                            <TableCell className="text-xs max-w-xs truncate">
+                                                {r.isBaseline && <strong className="text-primary pr-2">[BASELINE]</strong>}
+                                                {r.allocations.map(a => `${assets.find(as => as.id === a.assetId)?.name}: ${a.percentage.toFixed(0)}%`).join(' / ')}
+                                            </TableCell>
+                                            <TableCell>{r.leverage.toFixed(2)}x</TableCell>
+                                            <TableCell>{(r.metrics.cagr * 100).toFixed(2)}%</TableCell>
+                                            <TableCell className="text-destructive">{(r.metrics.maxDrawdown * 100).toFixed(2)}%</TableCell>
+                                            <TableCell>{r.metrics.sharpeRatio.toFixed(2)}</TableCell>
+                                            <TableCell>{r.metrics.sortinoRatio.toFixed(2)}</TableCell>
+                                            <TableCell>
+                                                {!r.isBaseline && 
+                                                    <Button size="sm" variant="outline" onClick={() => handleAddOptimizedPortfolio(r)}>
+                                                        <PlusCircle /> Add
+                                                    </Button>
+                                                }
+                                            </TableCell>
+                                        </TableRow>
+                                    ))}
+                                </TableBody>
+                            </Table>
+                           </div>
+                           </>
+                        )}
+                    </CardContent>
+                </Card>
+            )}
+        </div>
+    );
+}
