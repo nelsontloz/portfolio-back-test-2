@@ -4,14 +4,18 @@ import { createContext, useContext, useEffect, useRef } from 'react';
 import { createStore, useStore } from 'zustand';
 import type { PortfolioStoreState, Asset, Portfolio } from '@/lib/types';
 import { produce } from 'immer';
+import { subYears, format } from 'date-fns';
 
-const getDefaultInitialState = (): Omit<PortfolioStoreState, 'actions' | 'isInitialized'> => ({
-  assets: [],
-  portfolios: [],
-  globalSettings: {
-    startDate: null,
-  },
-});
+const getDefaultInitialState = (): Omit<PortfolioStoreState, 'actions' | 'isInitialized'> => {
+    const tenYearsAgo = subYears(new Date(), 10);
+    return {
+      assets: [],
+      portfolios: [],
+      globalSettings: {
+        startDate: format(tenYearsAgo, 'yyyy-MM-dd'),
+      },
+    }
+};
 
 export const PORTFOLIO_COLORS = [
   '#3b82f6', '#ef4444', '#22c55e', '#f97316', '#8b5cf6', '#eab308', '#14b8a6', '#ec4899'
@@ -117,7 +121,13 @@ export function PortfolioProvider({ children }: { children: React.ReactNode }) {
     if (savedState) {
       try {
         const parsedState = JSON.parse(savedState);
-        storeRef.current?.setState(parsedState);
+        // Don't load old start date if it's null, use new default
+        if (parsedState.globalSettings && parsedState.globalSettings.startDate !== null) {
+            storeRef.current?.setState(parsedState);
+        } else {
+             const { globalSettings, ...rest } = parsedState;
+             storeRef.current?.setState(rest);
+        }
       } catch (e) {
         console.error('Failed to parse saved session', e);
       }

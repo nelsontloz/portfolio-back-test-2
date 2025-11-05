@@ -8,11 +8,7 @@ import { usePortfolioStore, usePortfolioActions } from '@/context/portfolio-cont
 import { useToast } from '@/hooks/use-toast';
 import { parseCSV, parseJSON, readFileAsText } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
-import { Calendar as CalendarIcon, Download, FileUp, Upload, X, RotateCcw } from 'lucide-react';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { Calendar } from '@/components/ui/calendar';
-import { cn } from '@/lib/utils';
-import { format } from 'date-fns';
+import { Download, FileUp, Upload, X, RotateCcw } from 'lucide-react';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -24,6 +20,8 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
+import { DateSelector } from '../date-selector';
+import { cn } from '@/lib/utils';
 
 export function DataManager() {
   const store = usePortfolioStore(s => s);
@@ -157,38 +155,16 @@ export function DataManager() {
                 </div>
             ) : <p className="text-sm text-muted-foreground">No assets uploaded yet.</p>}
         </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
-            <div>
-                 <label className="text-sm font-medium">Global Simulation Start Date</label>
-                 <Popover>
-                    <PopoverTrigger asChild>
-                    <Button
-                        variant={"outline"}
-                        className={cn(
-                        "w-full justify-start text-left font-normal gap-2",
-                        !store.globalSettings.startDate && "text-muted-foreground"
-                        )}
-                        disabled={store.assets.length === 0}
-                    >
-                        <CalendarIcon />
-                        {store.globalSettings.startDate ? format(new Date(store.globalSettings.startDate), "PPP") : <span>Pick a date</span>}
-                    </Button>
-                    </PopoverTrigger>
-                    <PopoverContent className="w-auto p-0">
-                    <Calendar
-                        mode="single"
-                        selected={store.globalSettings.startDate ? new Date(store.globalSettings.startDate) : undefined}
-                        onSelect={(date) => setGlobalStartDate(date ? format(date, 'yyyy-MM-dd') : null)}
-                        disabled={(date) => minDate ? date < minDate : false}
-                        initialFocus
-                    />
-                    </PopoverContent>
-                </Popover>
-                 <p className="text-xs text-muted-foreground mt-1">
-                    The simulation will start from this date for all portfolios. Must be on or after the first date available for all assets.
-                </p>
-            </div>
-             <div className="flex flex-wrap gap-2">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
+            <DateSelector
+              label="Global Simulation Start Date"
+              description="The simulation will start from this date for all portfolios. Must be on or after the first date available for all assets."
+              date={store.globalSettings.startDate}
+              setDate={setGlobalStartDate}
+              disabled={store.assets.length === 0}
+              minDate={minDate}
+            />
+             <div className="flex flex-wrap gap-2 md:pt-11">
                 <Button variant="outline" onClick={() => document.getElementById('import-session-input')?.click()}>
                     <Upload /> Import Session
                 </Button>

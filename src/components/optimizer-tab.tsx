@@ -14,11 +14,12 @@ import { ArrowUpDown, SlidersHorizontal, Info, PlusCircle, Percent } from 'lucid
 import { runOptimizer, runSimulation } from '@/lib/simulation';
 import type { OptimizationParameters, OptimizedPortfolioResult } from '@/lib/types';
 import { useToast } from '@/hooks/use-toast';
+import { DateSelector } from './date-selector';
 
 
 export default function OptimizerTab() {
     const { assets, portfolios, globalSettings } = usePortfolioStore(s => s);
-    const { addPortfolio } = usePortfolioActions();
+    const { addPortfolio, setGlobalStartDate } = usePortfolioActions();
     const { toast } = useToast();
     
     const [params, setParams] = useState<OptimizationParameters>({
@@ -118,6 +119,8 @@ export default function OptimizerTab() {
         toast({ title: 'Portfolio Added', description: `A new portfolio has been added to the backtester tab.` });
     };
 
+    const minDate = assets.length > 0 ? new Date(Math.max(...assets.map(a => new Date(a.data[0]?.date).getTime()))) : undefined;
+
     if (portfolios.length === 0 || assets.length === 0) {
         return (
             <Alert>
@@ -138,29 +141,41 @@ export default function OptimizerTab() {
                     <CardDescription>Discover superior strategies by testing thousands of variations.</CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
-                    <div className="grid md:grid-cols-2 gap-4">
-                        <div className="space-y-2">
-                            <Label>Baseline Portfolio</Label>
-                            <Select value={params.baselinePortfolioId} onValueChange={val => setParams(p => ({ ...p, baselinePortfolioId: val }))}>
-                                <SelectTrigger><SelectValue placeholder="Select a portfolio" /></SelectTrigger>
-                                <SelectContent>
-                                    {portfolios.map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
-                                </SelectContent>
-                            </Select>
-                        </div>
-                        <div className="space-y-2">
-                            <Label>Allocation Step (%)</Label>
-                            <Input type="number" value={params.allocationStep} onChange={e => setParams(p => ({ ...p, allocationStep: parseFloat(e.target.value) || 10 }))} min="1" max="50" />
-                        </div>
+                     <div className="grid md:grid-cols-2 gap-6">
+                        <fieldset className="grid gap-4">
+                           <div className="space-y-2">
+                                <Label>Baseline Portfolio</Label>
+                                <Select value={params.baselinePortfolioId} onValueChange={val => setParams(p => ({ ...p, baselinePortfolioId: val }))}>
+                                    <SelectTrigger><SelectValue placeholder="Select a portfolio" /></SelectTrigger>
+                                    <SelectContent>
+                                        {portfolios.map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
+                                    </SelectContent>
+                                </Select>
+                            </div>
+                            <div className="space-y-2">
+                                <Label>Allocation Step (%)</Label>
+                                <Input type="number" value={params.allocationStep} onChange={e => setParams(p => ({ ...p, allocationStep: parseFloat(e.target.value) || 10 }))} min="1" max="50" />
+                            </div>
+                            <div className="space-y-2">
+                                <Label>Leverage Range</Label>
+                                <div className="grid grid-cols-3 gap-2">
+                                    <Input type="number" placeholder="Min" value={params.leverage.min} onChange={e => setParams(p => ({ ...p, leverage: { ...p.leverage, min: parseFloat(e.target.value) || 1 }}))} />
+                                    <Input type="number" placeholder="Max" value={params.leverage.max} onChange={e => setParams(p => ({ ...p, leverage: { ...p.leverage, max: parseFloat(e.target.value) || 1 }}))} />
+                                    <Input type="number" placeholder="Step" value={params.leverage.step} onChange={e => setParams(p => ({ ...p, leverage: { ...p.leverage, step: parseFloat(e.target.value) || 0.1 }}))} />
+                                </div>
+                            </div>
+                        </fieldset>
+                         <fieldset className="grid gap-4">
+                            <DateSelector
+                                label="Optimization Start Date"
+                                date={globalSettings.startDate}
+                                setDate={setGlobalStartDate}
+                                disabled={assets.length === 0}
+                                minDate={minDate}
+                            />
+                        </fieldset>
                     </div>
-                    <div className="space-y-2">
-                        <Label>Leverage Range</Label>
-                        <div className="grid grid-cols-3 gap-2">
-                             <Input type="number" placeholder="Min" value={params.leverage.min} onChange={e => setParams(p => ({ ...p, leverage: { ...p.leverage, min: parseFloat(e.target.value) || 1 }}))} />
-                             <Input type="number" placeholder="Max" value={params.leverage.max} onChange={e => setParams(p => ({ ...p, leverage: { ...p.leverage, max: parseFloat(e.target.value) || 1 }}))} />
-                             <Input type="number" placeholder="Step" value={params.leverage.step} onChange={e => setParams(p => ({ ...p, leverage: { ...p.leverage, step: parseFloat(e.target.value) || 0.1 }}))} />
-                        </div>
-                    </div>
+
                     <Button onClick={handleStartOptimization} disabled={isOptimizing}>
                         <SlidersHorizontal /> {isOptimizing ? 'Optimizing...' : 'Start Optimization'}
                     </Button>
