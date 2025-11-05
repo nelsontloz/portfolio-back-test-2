@@ -1,6 +1,6 @@
 
 'use client';
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import { usePortfolioStore, usePortfolioActions } from '@/context/portfolio-context';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -10,7 +10,7 @@ import { Input } from '@/components/ui/input';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Progress } from '@/components/ui/progress';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { ArrowDown, ArrowUp, ArrowUpDown, SlidersHorizontal, Info, PlusCircle, Percent } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, SlidersHorizontal, Info, PlusCircle, Percent, XCircle } from 'lucide-react';
 import { runOptimizer, runSimulation, generateAllocations } from '@/lib/simulation';
 import type { OptimizationParameters, OptimizedPortfolioResult } from '@/lib/types';
 import { useToast } from '@/hooks/use-toast';
@@ -22,7 +22,7 @@ import { PortfolioConfig } from './backtester/portfolio-config';
 
 export default function OptimizerTab() {
     const { assets, portfolios, globalSettings } = usePortfolioStore(s => s);
-    const { addPortfolio, setGlobalStartDate, updatePortfolio } = usePortfolioActions();
+    const { addPortfolio, setGlobalStartDate } = usePortfolioActions();
     const { toast } = useToast();
     
     const [params, setParams] = useState<OptimizationParameters>({
@@ -39,6 +39,9 @@ export default function OptimizerTab() {
     const [isBaselineEnabled, setIsBaselineEnabled] = useState(true);
     const [isLeverageEnabled, setIsLeverageEnabled] = useState(false);
     
+    const optimizationWorkerRef = useRef<Generator<OptimizedPortfolioResult> | null>(null);
+    const isCancelledRef = useRef(false);
+
     const baselinePortfolio = useMemo(() => {
         return portfolios.find(p => p.id === params.baselinePortfolioId);
     }, [portfolios, params.baselinePortfolioId]);
@@ -50,16 +53,18 @@ export default function OptimizerTab() {
     }, [portfolios, params.baselinePortfolioId]);
 
     const combinationCount = useMemo(() => {
-        if (assets.length === 0 || !isBaselineEnabled || !baselinePortfolio) return 0;
+        if (assets.length === 0 || (isBaselineEnabled && !baselinePortfolio)) return 0;
         
-        const numAssets = baselinePortfolio.allocations.filter(a => assets.some(asset => asset.id === a.assetId)).length;
+        const numAssets = isBaselineEnabled && baselinePortfolio 
+            ? baselinePortfolio.allocations.filter(a => assets.some(asset => asset.id === a.assetId)).length
+            : assets.length;
 
         if(numAssets === 0) return 0;
 
         const allocationCombinations = Array.from(generateAllocations(numAssets, params.allocationStep));
         
         let leverageSteps = 0;
-        if (isLeverageEnabled && params.leverage.step > 0) {
+        if (isLeverageEnabled && params.leverage.step > 0 && params.leverage.max >= params.leverage.min) {
             leverageSteps = Math.floor((params.leverage.max - params.leverage.min) / params.leverage.step) + 1;
         } else {
             leverageSteps = 1;
@@ -69,6 +74,43 @@ export default function OptimizerTab() {
 
     }, [params, baselinePortfolio, isBaselineEnabled, isLeverageEnabled, assets]);
     
+    const processBatch = (totalCombinations: number, currentResults: OptimizedPortfolioResult[]) => {
+      if (!optimizationWorkerRef.current || isCancelledRef.current) {
+        setIsOptimizing(false);
+        return;
+      }
+
+      const batchSize = 100;
+      let batchCount = 0;
+      
+      while(batchCount < batchSize) {
+        const { value, done } = optimizationWorkerRef.current.next();
+        if(done) {
+          const finalResults = [...currentResults];
+          if (baselinePortfolio) {
+              const [baselineSim] = runSimulation({ assets, portfolios: [baselinePortfolio], globalSettings });
+              finalResults.unshift({
+                  isBaseline: true,
+                  allocations: baselinePortfolio.allocations,
+                  leverage: baselinePortfolio.settings.investment.leverage,
+                  metrics: baselineSim.metrics
+              });
+          }
+          setResults(finalResults);
+          setIsOptimizing(false);
+          setProgress(100);
+          return;
+        }
+        currentResults.push(value);
+        batchCount++;
+      }
+      
+      const newProgress = (currentResults.length / totalCombinations) * 100;
+      setProgress(newProgress);
+
+      setTimeout(() => processBatch(totalCombinations, currentResults), 0);
+    };
+
     const handleStartOptimization = () => {
         if (isBaselineEnabled && !params.baselinePortfolioId) {
             toast({ variant: 'destructive', title: 'Error', description: 'Please select a baseline portfolio or disable it.' });
@@ -82,41 +124,37 @@ export default function OptimizerTab() {
         setIsOptimizing(true);
         setProgress(0);
         setResults(null);
+        isCancelledRef.current = false;
         
-        setTimeout(() => {
-            try {
-                const effectiveParams = { ...params };
-                if (!isLeverageEnabled) {
-                    effectiveParams.leverage = { min: 1, max: 1, step: 1 };
-                }
-
-                const optimizerArgs = { assets, portfolios, globalSettings };
-                
-                const optimizedResults = runOptimizer(optimizerArgs, effectiveParams, (p) => {
-                    // Using requestAnimationFrame to prevent blocking UI updates
-                    requestAnimationFrame(() => setProgress(p * 100));
-                });
-                
-                if (baselinePortfolio) {
-                    const [baselineSim] = runSimulation({ assets, portfolios: [baselinePortfolio], globalSettings });
-                    optimizedResults.unshift({
-                        isBaseline: true,
-                        allocations: baselinePortfolio.allocations,
-                        leverage: baselinePortfolio.settings.investment.leverage,
-                        metrics: baselineSim.metrics
-                    });
-                }
-                
-                setResults(optimizedResults);
-
-            } catch(e) {
-                toast({ variant: 'destructive', title: 'Optimization Failed', description: (e as Error).message });
-            } finally {
-                setIsOptimizing(false);
+        try {
+            const effectiveParams = { ...params };
+            if (!isLeverageEnabled) {
+                effectiveParams.leverage = { min: 1, max: 1, step: 1 };
             }
-        }, 50)
+            if(!isBaselineEnabled) {
+                effectiveParams.baselinePortfolioId = '';
+            }
+            
+            const optimizerArgs = { assets, portfolios, globalSettings };
+            const total = combinationCount;
+            
+            optimizationWorkerRef.current = runOptimizer(optimizerArgs, effectiveParams);
+            processBatch(total, []);
+
+        } catch(e) {
+            toast({ variant: 'destructive', title: 'Optimization Failed', description: (e as Error).message });
+            setIsOptimizing(false);
+        }
     };
     
+    const handleCancelOptimization = () => {
+      isCancelledRef.current = true;
+      optimizationWorkerRef.current = null;
+      setIsOptimizing(false);
+      setProgress(0);
+      toast({ title: 'Optimization Cancelled' });
+    }
+
     const filteredAndSortedResults = useMemo(() => {
         if (!results) return [];
         
@@ -157,7 +195,7 @@ export default function OptimizerTab() {
     };
 
     const handleAddOptimizedPortfolio = (result: OptimizedPortfolioResult) => {
-        const baseline = portfolios.find(p => p.id === params.baselinePortfolioId);
+        const baseline = portfolios.find(p => p.id === params.baselinePortfolioId) || portfolios[0];
         if(!baseline) return;
 
         addPortfolio({
@@ -202,10 +240,10 @@ export default function OptimizerTab() {
                                <legend className="text-sm font-medium px-1 -ml-1">Parameters</legend>
                                <div className="space-y-2">
                                     <div className="flex items-center space-x-2">
-                                      <Switch id="baseline-enabled" checked={isBaselineEnabled} onCheckedChange={setIsBaselineEnabled}/>
+                                      <Switch id="baseline-enabled" checked={isBaselineEnabled} onCheckedChange={setIsBaselineEnabled} disabled={isOptimizing}/>
                                       <Label htmlFor="baseline-enabled">Use a Baseline Portfolio</Label>
                                     </div>
-                                    <Select value={params.baselinePortfolioId} onValueChange={val => setParams(p => ({ ...p, baselinePortfolioId: val }))} disabled={!isBaselineEnabled || portfolios.length === 0}>
+                                    <Select value={params.baselinePortfolioId} onValueChange={val => setParams(p => ({ ...p, baselinePortfolioId: val }))} disabled={!isBaselineEnabled || portfolios.length === 0 || isOptimizing}>
                                         <SelectTrigger><SelectValue placeholder="Select a portfolio" /></SelectTrigger>
                                         <SelectContent>
                                             {portfolios.map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}
@@ -214,25 +252,25 @@ export default function OptimizerTab() {
                                 </div>
                                 <div className="space-y-2">
                                     <Label>Allocation Step (%)</Label>
-                                    <Input type="number" value={params.allocationStep} onChange={e => setParams(p => ({ ...p, allocationStep: parseFloat(e.target.value) || 10 }))} min="1" max="50" disabled={!isBaselineEnabled}/>
+                                    <Input type="number" value={params.allocationStep} onChange={e => setParams(p => ({ ...p, allocationStep: parseFloat(e.target.value) || 10 }))} min="1" max="50" disabled={isOptimizing}/>
                                 </div>
                                 <div className="space-y-2">
                                     <div className="flex items-center space-x-2">
-                                        <Switch id="leverage-enabled" checked={isLeverageEnabled} onCheckedChange={setIsLeverageEnabled} />
+                                        <Switch id="leverage-enabled" checked={isLeverageEnabled} onCheckedChange={setIsLeverageEnabled} disabled={isOptimizing} />
                                         <Label htmlFor="leverage-enabled">Vary Leverage</Label>
                                     </div>
                                     <div className="grid grid-cols-3 gap-2">
                                         <div>
                                             <Label htmlFor="leverage-min" className="text-xs text-muted-foreground">Min</Label>
-                                            <Input id="leverage-min" type="number" placeholder="Min" value={params.leverage.min} onChange={e => setParams(p => ({ ...p, leverage: { ...p.leverage, min: parseFloat(e.target.value) || 1 }}))} disabled={!isLeverageEnabled} />
+                                            <Input id="leverage-min" type="number" placeholder="Min" value={params.leverage.min} onChange={e => setParams(p => ({ ...p, leverage: { ...p.leverage, min: parseFloat(e.target.value) || 1 }}))} disabled={!isLeverageEnabled || isOptimizing} />
                                         </div>
                                         <div>
                                             <Label htmlFor="leverage-max" className="text-xs text-muted-foreground">Max</Label>
-                                            <Input id="leverage-max" type="number" placeholder="Max" value={params.leverage.max} onChange={e => setParams(p => ({ ...p, leverage: { ...p.leverage, max: parseFloat(e.target.value) || 1 }}))} disabled={!isLeverageEnabled} />
+                                            <Input id="leverage-max" type="number" placeholder="Max" value={params.leverage.max} onChange={e => setParams(p => ({ ...p, leverage: { ...p.leverage, max: parseFloat(e.target.value) || 1 }}))} disabled={!isLeverageEnabled || isOptimizing} />
                                         </div>
                                         <div>
                                             <Label htmlFor="leverage-step" className="text-xs text-muted-foreground">Step</Label>
-                                            <Input id="leverage-step" type="number" placeholder="Step" value={params.leverage.step} onChange={e => setParams(p => ({ ...p, leverage: { ...p.leverage, step: parseFloat(e.target.value) || 0.1 }}))} disabled={!isLeverageEnabled} />
+                                            <Input id="leverage-step" type="number" placeholder="Step" value={params.leverage.step} onChange={e => setParams(p => ({ ...p, leverage: { ...p.leverage, step: parseFloat(e.target.value) || 0.1 }}))} disabled={!isLeverageEnabled || isOptimizing} />
                                         </div>
                                     </div>
                                 </div>
@@ -244,7 +282,7 @@ export default function OptimizerTab() {
                                     description="This date range will be used for calculating optimizer metrics."
                                     date={globalSettings.startDate}
                                     setDate={setGlobalStartDate}
-                                    disabled={assets.length === 0}
+                                    disabled={assets.length === 0 || isOptimizing}
                                     minDate={minDate}
                                 />
                             </fieldset>
@@ -256,11 +294,17 @@ export default function OptimizerTab() {
                         )}
                     </div>
                     <div className="flex items-center gap-4 pt-4">
-                        <Button onClick={handleStartOptimization} disabled={isOptimizing || (isBaselineEnabled && !baselinePortfolio)}>
-                            <SlidersHorizontal /> {isOptimizing ? 'Optimizing...' : 'Start Optimization'}
-                        </Button>
+                        {!isOptimizing ? (
+                          <Button onClick={handleStartOptimization} disabled={isOptimizing || (isBaselineEnabled && !baselinePortfolio)}>
+                              <SlidersHorizontal /> Start Optimization
+                          </Button>
+                        ) : (
+                          <Button onClick={handleCancelOptimization} variant="destructive">
+                              <XCircle /> Cancel Optimization
+                          </Button>
+                        )}
                         <p className="text-sm text-muted-foreground">
-                            {combinationCount > 0 && `~${combinationCount.toLocaleString()} combinations will be tested.`}
+                            {!isOptimizing && combinationCount > 0 && `~${combinationCount.toLocaleString()} combinations will be tested.`}
                         </p>
                     </div>
                 </CardContent>

@@ -316,41 +316,49 @@ export function* generateAllocations(numAssets: number, step: number): Generator
   yield* recursiveGenerator(numAssets, 0);
 }
 
-export function runOptimizer(
+export function* runOptimizer(
     { assets, portfolios, globalSettings }: SimulationArgs,
-    params: OptimizationParameters,
-    onProgress: (progress: number) => void
-): OptimizedPortfolioResult[] {
+    params: OptimizationParameters
+): Generator<OptimizedPortfolioResult> {
     const baselinePortfolio = portfolios.find(p => p.id === params.baselinePortfolioId);
-    if (!baselinePortfolio || !globalSettings.startDate) throw new Error("Baseline portfolio not found or start date not set.");
+    
+    if (params.baselinePortfolioId && !baselinePortfolio) {
+        throw new Error("Baseline portfolio not found.");
+    }
+    if (!globalSettings.startDate) {
+        throw new Error("Start date not set.");
+    }
 
-    const availableAssets = assets.filter(a => baselinePortfolio.allocations.some(alloc => alloc.assetId === a.id));
-    if (availableAssets.length === 0) throw new Error("Baseline portfolio has no assets allocated from the uploaded data.");
+    const availableAssets = params.baselinePortfolioId && baselinePortfolio
+        ? assets.filter(a => baselinePortfolio.allocations.some(alloc => alloc.assetId === a.id))
+        : assets;
+    
+    if (availableAssets.length === 0) {
+        throw new Error("No assets available for optimization.");
+    }
     
     const assetIds = availableAssets.map(a => a.id);
     
-    const allocationCombinations = Array.from(generateAllocations(assetIds.length, params.allocationStep));
-    const leverageRange = [];
-    if(params.leverage.step > 0){
+    const allocationCombinations = generateAllocations(assetIds.length, params.allocationStep);
+    
+    const leverageRange: number[] = [];
+    if(params.leverage.step > 0 && params.leverage.max >= params.leverage.min){
         for(let l = params.leverage.min; l <= params.leverage.max; l += params.leverage.step) {
             leverageRange.push(l);
         }
     }
     if(leverageRange.length === 0) leverageRange.push(1);
 
-    const totalCombinations = allocationCombinations.length * leverageRange.length;
-    const results: OptimizedPortfolioResult[] = [];
-    let completed = 0;
-
     for (const allocations of allocationCombinations) {
         for (const leverage of leverageRange) {
+            const currentPortfolio = baselinePortfolio || portfolios[0];
             const newPortfolio: Portfolio = {
-                ...baselinePortfolio,
-                id: `optimized_${completed}`,
+                ...currentPortfolio,
+                id: `optimized_${Math.random()}`,
                 settings: {
-                    ...baselinePortfolio.settings,
+                    ...currentPortfolio.settings,
                     investment: {
-                        ...baselinePortfolio.settings.investment,
+                        ...currentPortfolio.settings.investment,
                         leverage: leverage
                     }
                 },
@@ -359,17 +367,12 @@ export function runOptimizer(
             
             const [simResult] = runSimulation({ assets: availableAssets, portfolios: [newPortfolio], globalSettings });
             if (simResult) {
-                results.push({
+                yield {
                     allocations: newPortfolio.allocations,
                     leverage: newPortfolio.settings.investment.leverage,
                     metrics: simResult.metrics
-                });
+                };
             }
-
-            completed++;
-            onProgress(completed / totalCombinations);
         }
     }
-    
-    return results;
 }
