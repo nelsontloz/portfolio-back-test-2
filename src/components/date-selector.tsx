@@ -1,3 +1,4 @@
+
 'use client';
 
 import { Button } from '@/components/ui/button';
@@ -19,13 +20,12 @@ interface DateSelectorProps {
 export function DateSelector({ label, description, date, setDate, minDate, disabled }: DateSelectorProps) {
 
   const handleDateChange = (adjustment: (date: Date) => Date) => {
-    if (date) {
-      const newDate = adjustment(new Date(date));
-      if (minDate && newDate < minDate) {
-        setDate(format(minDate, 'yyyy-MM-dd'));
-      } else {
-        setDate(format(newDate, 'yyyy-MM-dd'));
-      }
+    const baseDate = date ? new Date(date) : new Date();
+    const newDate = adjustment(baseDate);
+    if (minDate && newDate < minDate) {
+      setDate(format(minDate, 'yyyy-MM-dd'));
+    } else {
+      setDate(format(newDate, 'yyyy-MM-dd'));
     }
   };
 
@@ -34,6 +34,7 @@ export function DateSelector({ label, description, date, setDate, minDate, disab
   return (
     <div className="space-y-2">
       <label className="text-sm font-medium">{label}</label>
+      {description && <p className="text-xs text-muted-foreground mt-1">{description}</p>}
        <Popover>
           <PopoverTrigger asChild>
           <Button
@@ -66,7 +67,6 @@ export function DateSelector({ label, description, date, setDate, minDate, disab
         <Button variant="outline" size="sm" onClick={() => handleDateChange(d => subWeeks(d, 1))} disabled={disabled}>-1W</Button>
         <Button variant="outline" size="sm" onClick={() => handleDateChange(d => addWeeks(d, 1))} disabled={disabled}>+1W</Button>
       </div>
-      {description && <p className="text-xs text-muted-foreground mt-1">{description}</p>}
     </div>
   );
 }

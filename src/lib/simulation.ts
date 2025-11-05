@@ -1,3 +1,4 @@
+
 import {
   Asset,
   Portfolio,
@@ -287,7 +288,7 @@ export function runSimulation({ assets, portfolios, globalSettings }: Simulation
 
 
 // --- OPTIMIZER ENGINE ---
-function* generateAllocations(numAssets: number, step: number): Generator<number[]> {
+export function* generateAllocations(numAssets: number, step: number): Generator<number[]> {
   if (numAssets === 1) {
     yield [100];
     return;
@@ -330,8 +331,10 @@ export function runOptimizer(
     
     const allocationCombinations = Array.from(generateAllocations(assetIds.length, params.allocationStep));
     const leverageRange = [];
-    for(let l = params.leverage.min; l <= params.leverage.max; l += params.leverage.step) {
-        leverageRange.push(l);
+    if(params.leverage.step > 0){
+        for(let l = params.leverage.min; l <= params.leverage.max; l += params.leverage.step) {
+            leverageRange.push(l);
+        }
     }
     if(leverageRange.length === 0) leverageRange.push(1);
 

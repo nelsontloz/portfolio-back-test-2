@@ -10,12 +10,13 @@ import { Input } from '@/components/ui/input';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Progress } from '@/components/ui/progress';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { ArrowUpDown, SlidersHorizontal, Info, PlusCircle, Percent } from 'lucide-react';
-import { runOptimizer, runSimulation } from '@/lib/simulation';
+import { ArrowDown, ArrowUp, ArrowUpDown, SlidersHorizontal, Info, PlusCircle, Percent } from 'lucide-react';
+import { runOptimizer, runSimulation, generateAllocations } from '@/lib/simulation';
 import type { OptimizationParameters, OptimizedPortfolioResult } from '@/lib/types';
 import { useToast } from '@/hooks/use-toast';
 import { DateSelector } from './date-selector';
 import { Switch } from '@/components/ui/switch';
+import { cn } from '@/lib/utils';
 
 
 export default function OptimizerTab() {
@@ -24,7 +25,7 @@ export default function OptimizerTab() {
     const { toast } = useToast();
     
     const [params, setParams] = useState<OptimizationParameters>({
-        baselinePortfolioId: '',
+        baselinePortfolioId: portfolios[0]?.id || '',
         allocationStep: 10,
         leverage: { min: 1, max: 1, step: 1 },
     });
@@ -36,6 +37,26 @@ export default function OptimizerTab() {
 
     const [isBaselineEnabled, setIsBaselineEnabled] = useState(true);
     const [isLeverageEnabled, setIsLeverageEnabled] = useState(false);
+    
+    const combinationCount = useMemo(() => {
+        const baselinePortfolio = portfolios.find(p => isBaselineEnabled && p.id === params.baselinePortfolioId);
+        if (!baselinePortfolio) return 0;
+        
+        const numAssets = baselinePortfolio.allocations.length;
+        if(numAssets === 0) return 0;
+
+        const allocationCombinations = Array.from(generateAllocations(numAssets, params.allocationStep));
+        
+        let leverageSteps = 0;
+        if (isLeverageEnabled && params.leverage.step > 0) {
+            leverageSteps = Math.floor((params.leverage.max - params.leverage.min) / params.leverage.step) + 1;
+        } else {
+            leverageSteps = 1;
+        }
+
+        return allocationCombinations.length * leverageSteps;
+
+    }, [params, portfolios, isBaselineEnabled, isLeverageEnabled]);
     
     const handleStartOptimization = () => {
         if (isBaselineEnabled && !params.baselinePortfolioId) {
@@ -60,7 +81,6 @@ export default function OptimizerTab() {
 
                 const optimizedResults = runOptimizer({ assets, portfolios, globalSettings }, effectiveParams, (p) => setProgress(p * 100));
                 
-                // Add baseline for comparison
                 const baselinePortfolio = portfolios.find(p => isBaselineEnabled && p.id === params.baselinePortfolioId);
                 if (baselinePortfolio) {
                     const [baselineSim] = runSimulation({ assets, portfolios: [baselinePortfolio], globalSettings });
@@ -112,6 +132,16 @@ export default function OptimizerTab() {
             direction = 'asc';
         }
         setSortConfig({ key, direction });
+    };
+
+    const renderSortArrow = (key: keyof OptimizedPortfolioResult['metrics']) => {
+        if (sortConfig.key !== key) {
+            return <ArrowUpDown className="inline h-4 w-4" />;
+        }
+        if (sortConfig.direction === 'desc') {
+            return <ArrowDown className="inline h-4 w-4 text-foreground" />;
+        }
+        return <ArrowUp className="inline h-4 w-4 text-foreground" />;
     };
 
     const handleAddOptimizedPortfolio = (result: OptimizedPortfolioResult) => {
@@ -196,6 +226,7 @@ export default function OptimizerTab() {
                          <fieldset className="grid gap-4">
                             <DateSelector
                                 label="Optimization Start Date"
+                                description="This date range will be used for calculating optimizer metrics."
                                 date={globalSettings.startDate}
                                 setDate={setGlobalStartDate}
                                 disabled={assets.length === 0}
@@ -203,10 +234,14 @@ export default function OptimizerTab() {
                             />
                         </fieldset>
                     </div>
-
-                    <Button onClick={handleStartOptimization} disabled={isOptimizing}>
-                        <SlidersHorizontal /> {isOptimizing ? 'Optimizing...' : 'Start Optimization'}
-                    </Button>
+                    <div className="flex items-center gap-4">
+                        <Button onClick={handleStartOptimization} disabled={isOptimizing}>
+                            <SlidersHorizontal /> {isOptimizing ? 'Optimizing...' : 'Start Optimization'}
+                        </Button>
+                        <p className="text-sm text-muted-foreground">
+                            {combinationCount > 0 && `${combinationCount.toLocaleString()} combinations will be tested.`}
+                        </p>
+                    </div>
                 </CardContent>
             </Card>
 
@@ -217,7 +252,12 @@ export default function OptimizerTab() {
                         <CardDescription>Top 100 results from the optimization run. Click headers to sort.</CardDescription>
                     </CardHeader>
                     <CardContent className="space-y-4">
-                        {isOptimizing && <Progress value={progress} className="w-full" />}
+                        {isOptimizing && (
+                            <div className="flex items-center gap-4">
+                                <Progress value={progress} className="w-full" />
+                                <span className="text-sm font-medium text-muted-foreground">{Math.round(progress)}%</span>
+                            </div>
+                        )}
                         {results && (
                            <>
                             <div className="grid grid-cols-2 gap-4">
@@ -238,10 +278,10 @@ export default function OptimizerTab() {
                                     <TableRow>
                                         <TableHead>Allocations</TableHead>
                                         <TableHead>Leverage</TableHead>
-                                        <TableHead onClick={() => handleSort('cagr')} className="cursor-pointer">CAGR <ArrowUpDown className="inline h-4 w-4" /></TableHead>
-                                        <TableHead onClick={() => handleSort('maxDrawdown')} className="cursor-pointer">Max Drawdown <ArrowUpDown className="inline h-4 w-4" /></TableHead>
-                                        <TableHead onClick={() => handleSort('sharpeRatio')} className="cursor-pointer">Sharpe <ArrowUpDown className="inline h-4 w-4" /></TableHead>
-                                        <TableHead onClick={() => handleSort('sortinoRatio')} className="cursor-pointer">Sortino <ArrowUpDown className="inline h-4 w-4" /></TableHead>
+                                        <TableHead onClick={() => handleSort('cagr')} className="cursor-pointer hover:text-foreground">CAGR {renderSortArrow('cagr')}</TableHead>
+                                        <TableHead onClick={() => handleSort('maxDrawdown')} className="cursor-pointer hover:text-foreground">Max Drawdown {renderSortArrow('maxDrawdown')}</TableHead>
+                                        <TableHead onClick={() => handleSort('sharpeRatio')} className="cursor-pointer hover:text-foreground">Sharpe {renderSortArrow('sharpeRatio')}</TableHead>
+                                        <TableHead onClick={() => handleSort('sortinoRatio')} className="cursor-pointer hover:text-foreground">Sortino {renderSortArrow('sortinoRatio')}</TableHead>
                                         <TableHead></TableHead>
                                     </TableRow>
                                 </TableHeader>
@@ -276,5 +316,4 @@ export default function OptimizerTab() {
             )}
         </div>
     );
-
-    
+}
