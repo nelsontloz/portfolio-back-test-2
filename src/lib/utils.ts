@@ -141,22 +141,24 @@ export function calculateMetrics(
 
 
 export function* generateAllocations(numAssets: number, step: number): Generator<number[]> {
-    if (numAssets <= 0) return;
+  if (numAssets <= 0 || step <= 0) return;
 
-    function* combinations(k: number, max: number): Generator<number[]> {
-        if (k === 0) {
-            if (max === 0) {
-                yield [];
-            }
-            return;
-        }
+  const points = Math.floor(100 / step);
 
-        for (let i = 0; i <= max; i += step) {
-            for (const combo of combinations(k - 1, max - i)) {
-                yield [i, ...combo];
-            }
-        }
+  function* findCombinations(k: number, target: number): Generator<number[]> {
+    if (k === 1) {
+      if (target >= 0) {
+        yield [target * step];
+      }
+      return;
     }
 
-    yield* combinations(numAssets, 100);
+    for (let i = 0; i <= target; i++) {
+      for (const combo of findCombinations(k - 1, target - i)) {
+        yield [i * step, ...combo];
+      }
+    }
+  }
+
+  yield* findCombinations(numAssets, points);
 }
