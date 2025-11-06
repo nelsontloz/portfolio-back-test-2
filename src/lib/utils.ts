@@ -141,29 +141,22 @@ export function calculateMetrics(
 
 
 export function* generateAllocations(numAssets: number, step: number): Generator<number[]> {
-  if (numAssets === 1) {
-    yield [100];
-    return;
-  }
-  
-  const points = [];
-  for(let i = 0; i<= 100; i+= step) points.push(i);
-  if(points[points.length-1] !== 100) points.push(100);
+    if (numAssets <= 0) return;
 
-  function* recursiveGenerator(k: number, currentSum: number): Generator<number[]> {
-    if (k === 1) {
-        if (points.includes(100 - currentSum)) {
-            yield [100 - currentSum];
+    function* combinations(k: number, max: number): Generator<number[]> {
+        if (k === 0) {
+            if (max === 0) {
+                yield [];
+            }
+            return;
         }
-        return;
-    }
-    for (const p of points) {
-        if (currentSum + p <= 100) {
-            for (const rest of recursiveGenerator(k - 1, currentSum + p)) {
-                yield [p, ...rest];
+
+        for (let i = 0; i <= max; i += step) {
+            for (const combo of combinations(k - 1, max - i)) {
+                yield [i, ...combo];
             }
         }
     }
-  }
-  yield* recursiveGenerator(numAssets, 0);
+
+    yield* combinations(numAssets, 100);
 }
