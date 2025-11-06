@@ -143,22 +143,22 @@ export function calculateMetrics(
 export function* generateAllocations(numAssets: number, step: number): Generator<number[]> {
   if (numAssets <= 0 || step <= 0) return;
 
-  const points = Math.floor(100 / step);
-
-  function* findCombinations(k: number, target: number): Generator<number[]> {
+  function* recursiveHelper(k: number, currentSum: number): Generator<number[]> {
     if (k === 1) {
-      if (target >= 0) {
-        yield [target * step];
+      if (currentSum <= 100) {
+        yield [100 - currentSum];
       }
       return;
     }
 
-    for (let i = 0; i <= target; i++) {
-      for (const combo of findCombinations(k - 1, target - i)) {
-        yield [i * step, ...combo];
+    for (let i = 0; i <= 100 - currentSum; i += step) {
+      for (const rest of recursiveHelper(k - 1, currentSum + i)) {
+        yield [i, ...rest];
       }
     }
   }
 
-  yield* findCombinations(numAssets, points);
+  yield* recursiveHelper(numAssets, 0);
 }
+
+    

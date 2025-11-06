@@ -1,4 +1,3 @@
-'use server';
 
 import {
   Asset,
@@ -13,7 +12,7 @@ import { calculateMetrics, generateAllocations } from './utils';
 
 
 // --- SIMULATION ENGINE ---
-export async function runSimulation({ assets, portfolios, globalSettings }: { assets: Asset[], portfolios: Portfolio[], globalSettings: {startDate: string | null} }): Promise<SimulationResult[]> {
+export function runSimulation({ assets, portfolios, globalSettings }: { assets: Asset[], portfolios: Portfolio[], globalSettings: {startDate: string | null} }): SimulationResult[] {
   if (!globalSettings.startDate || assets.length === 0 || portfolios.length === 0) {
     throw new Error('Start date, assets, and portfolios must be provided.');
   }
@@ -201,7 +200,7 @@ export async function runSimulation({ assets, portfolios, globalSettings }: { as
         totalReturnPercentage,
         liquidationEvents,
         recurringInvestments,
-        initialInvestment: portfolio.settings.investment.initialInvestment
+        initialInvestment: portfolio.settings.investment.initialInvestment,
     };
     
     let peak = 0;
@@ -233,10 +232,15 @@ type SimulationArgs = {
   globalSettings: { startDate: string | null };
 };
 
-export async function runOptimizer(
+type OptimizerResultChunk = {
+  progress: number;
+  results: OptimizedPortfolioResult[];
+};
+
+export async function* runOptimizer(
     { assets, portfolios, globalSettings }: SimulationArgs,
     params: OptimizationParameters
-): Promise<OptimizedPortfolioResult[]> {
+): AsyncGenerator<OptimizerResultChunk, void, void> {
     const baselinePortfolio = portfolios.find(p => p.id === params.baselinePortfolioId);
     
     if (params.baselinePortfolioId && !baselinePortfolio) {
@@ -265,9 +269,25 @@ export async function runOptimizer(
         }
     }
     if(leverageRange.length === 0) leverageRange.push(1);
-    
-    const results: OptimizedPortfolioResult[] = [];
 
+    const totalCombinations = allocationCombinations.length * leverageRange.length;
+    let completedCombinations = 0;
+
+    const CHUNK_SIZE = 50;
+    let resultsChunk: OptimizedPortfolioResult[] = [];
+
+    if (baselinePortfolio) {
+      const baselineSim = runSimulation({ assets, portfolios: [baselinePortfolio], globalSettings });
+      if (baselineSim[0]) {
+        resultsChunk.push({
+            isBaseline: true,
+            allocations: baselinePortfolio.allocations,
+            leverage: baselinePortfolio.settings.investment.leverage,
+            metrics: baselineSim[0].metrics
+        });
+      }
+    }
+    
     for (const allocations of allocationCombinations) {
         for (const leverage of leverageRange) {
             const currentPortfolio = baselinePortfolio || portfolios[0];
@@ -284,28 +304,25 @@ export async function runOptimizer(
                 allocations: allocations.map((p, i) => ({ assetId: assetIds[i], percentage: p }))
             };
             
-            const [simResult] = await runSimulation({ assets: availableAssets, portfolios: [newPortfolio], globalSettings });
+            const [simResult] = runSimulation({ assets: availableAssets, portfolios: [newPortfolio], globalSettings });
             if (simResult) {
-                results.push({
+                resultsChunk.push({
                     allocations: newPortfolio.allocations,
                     leverage: newPortfolio.settings.investment.leverage,
                     metrics: simResult.metrics
                 });
             }
+            completedCombinations++;
+
+            if(resultsChunk.length >= CHUNK_SIZE || completedCombinations === totalCombinations){
+                 yield {
+                    progress: completedCombinations / totalCombinations,
+                    results: resultsChunk,
+                };
+                resultsChunk = [];
+            }
         }
     }
-    
-    if (baselinePortfolio) {
-      const [baselineSim] = await runSimulation({ assets, portfolios: [baselinePortfolio], globalSettings });
-      if(baselineSim) {
-        results.unshift({
-            isBaseline: true,
-            allocations: baselinePortfolio.allocations,
-            leverage: baselinePortfolio.settings.investment.leverage,
-            metrics: baselineSim.metrics
-        });
-      }
-    }
-
-    return results;
 }
+
+    
